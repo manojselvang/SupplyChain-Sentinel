@@ -16,6 +16,11 @@ export interface User {
   roles: Role[]
 }
 
+export interface ManagedUser extends User {
+  enabled: boolean
+  createdAt: string
+}
+
 export interface AuthResponse {
   accessToken: string
   expiresIn: number
