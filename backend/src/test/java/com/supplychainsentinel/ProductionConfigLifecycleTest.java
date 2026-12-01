@@ -9,6 +9,8 @@ import org.springframework.context.ApplicationListener;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.StandardEnvironment;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -100,7 +102,13 @@ class ProductionConfigLifecycleTest {
         List<String> props = new ArrayList<>(List.of(VALID_PROPS));
         Collections.addAll(props, overrides);
 
+        ConfigurableEnvironment environment = new StandardEnvironment();
+        environment.getPropertySources().remove(
+                StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME
+        );
+
         return new SpringApplicationBuilder(MinimalApp.class)
+                .environment(environment)
                 .web(WebApplicationType.NONE)
                 .profiles("prod")
                 .properties(props.toArray(new String[0]));

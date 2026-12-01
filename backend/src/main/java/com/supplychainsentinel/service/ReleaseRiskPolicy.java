@@ -1,3 +1,4 @@
+
 package com.supplychainsentinel.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -8,12 +9,6 @@ import org.springframework.stereotype.Component;
 
 import java.util.*;
 
-/**
- * Deterministic release risk scoring — SCS-RELEASE-POLICY-V1.
- *
- * No AI, no LLMs.  All scores are integer arithmetic with fixed weights.
- * Results are fully explainable via the scoreBreakdown and hardBlockReasons.
- */
 @Component
 public class ReleaseRiskPolicy {
 
@@ -42,6 +37,7 @@ public class ReleaseRiskPolicy {
     // ── Public entry point ────────────────────────────────────
 
     public AssessmentResult evaluate(InventoryApplication app, PipelineRun run) {
+
         UUID appId = app.getId();
         UUID runId = run.getId();
         String digest = run.getArtifactDigest();
@@ -52,77 +48,130 @@ public class ReleaseRiskPolicy {
 
         // ── 1. Hard-block gates ────────────────────────────────
 
-        // Gate 1: pipeline must be SUCCESS
+        // Gate 1: Pipeline must be SUCCESS
         if (!"SUCCESS".equals(run.getStatus())) {
-            hardBlocks.add("PIPELINE_NOT_SUCCESSFUL: status=" + run.getStatus());
+            hardBlocks.add(
+                    "PIPELINE_NOT_SUCCESSFUL: status=" + run.getStatus());
         }
 
-        // Gate 2: artifact digest must exist
+        // Gate 2: Artifact digest must exist
         boolean hasDigest = digest != null && !digest.isBlank();
+
         if (!hasDigest) {
             hardBlocks.add("MISSING_ARTIFACT_DIGEST");
         }
+
         evidence.put("artifactDigest", digest);
         evidence.put("pipelineStatus", run.getStatus());
 
-        // Gate 3: SBOM must exist for this exact run+digest
+        // Gate 3: SBOM must exist for this exact run and digest
         boolean hasSbom = false;
         int sbomComponents = 0;
+
         if (hasDigest) {
-            Specification<SbomDocument> sbomSpec = (root, q, cb) -> cb.and(
-                    cb.equal(root.get("application").get("id"), appId),
-                    cb.equal(root.get("pipelineRun").get("id"), runId),
-                    cb.equal(root.get("artifactDigest"), digest));
+
+            Specification<SbomDocument> sbomSpec = (root, q, cb) ->
+                    cb.and(
+                            cb.equal(root.get("application").get("id"), appId),
+                            cb.equal(root.get("pipelineRun").get("id"), runId),
+                            cb.equal(root.get("artifactDigest"), digest)
+                    );
+
             var sbomList = sbomRepo.findAll(sbomSpec);
+
             hasSbom = !sbomList.isEmpty();
-            if (hasSbom) sbomComponents = sbomList.get(0).getComponentCount();
-            if (!hasSbom) hardBlocks.add("NO_SBOM_FOR_ARTIFACT");
+
+            if (hasSbom) {
+                sbomComponents = sbomList.get(0).getComponentCount();
+            }
+
+            if (!hasSbom) {
+                hardBlocks.add("NO_SBOM_FOR_ARTIFACT");
+            }
         }
+
         evidence.put("hasSbom", hasSbom);
         evidence.put("sbomComponentCount", sbomComponents);
 
-        // Gate 4: successful Cosign verification must exist for this digest
+        // Gate 4: Successful Cosign verification must exist for this digest
         boolean hasVerification = false;
+
         if (hasDigest) {
-            Specification<ArtifactVerification> avSpec = (root, q, cb) -> cb.and(
-                    cb.equal(root.get("application").get("id"), appId),
-                    cb.equal(root.get("artifactDigest"), digest),
-                    cb.equal(root.get("verificationStatus"), "VERIFIED"));
+
+            Specification<ArtifactVerification> avSpec = (root, q, cb) ->
+                    cb.and(
+                            cb.equal(root.get("application").get("id"), appId),
+                            cb.equal(root.get("artifactDigest"), digest),
+                            cb.equal(root.get("verificationStatus"), "VERIFIED")
+                    );
+
             hasVerification = !verificationRepo.findAll(avSpec).isEmpty();
-            if (!hasVerification) hardBlocks.add("NO_VERIFIED_COSIGN_FOR_DIGEST");
+
+            if (!hasVerification) {
+                hardBlocks.add("NO_VERIFIED_COSIGN_FOR_DIGEST");
+            }
         }
+
         evidence.put("hasCosignVerification", hasVerification);
 
-        // Gate 5: security scan must exist for this pipeline
-        Specification<SecurityScan> scanSpec = (root, q, cb) -> cb.and(
-                cb.equal(root.get("application").get("id"), appId),
-                cb.equal(root.get("pipelineRun").get("id"), runId));
-        boolean hasScan = !scanRepo.findAll(scanSpec).isEmpty();
-        if (!hasScan) hardBlocks.add("NO_SECURITY_SCAN_FOR_PIPELINE");
+        // Gate 5: A successful security scan must exist for this exact artifact.
+        // Application, pipeline run, scan status and artifact digest must match.
+        boolean hasScan = false;
+
+        if (hasDigest) {
+
+            Specification<SecurityScan> scanSpec = (root, q, cb) ->
+                    cb.and(
+                            cb.equal(root.get("application").get("id"), appId),
+                            cb.equal(root.get("pipelineRun").get("id"), runId),
+                            cb.equal(root.get("scanStatus"), "SUCCEEDED"),
+                            cb.equal(root.get("artifactDigest"), digest)
+                    );
+
+            hasScan = !scanRepo.findAll(scanSpec).isEmpty();
+        }
+
+        if (!hasScan) {
+            hardBlocks.add("NO_SUCCESSFUL_SECURITY_SCAN_FOR_ARTIFACT");
+        }
+
         evidence.put("hasSecurityScan", hasScan);
 
         // ── 2. Gather active findings ──────────────────────────
+
         Specification<SecurityFinding> findingSpec = (root, q, cb) -> {
-            List<jakarta.persistence.criteria.Predicate> p = new ArrayList<>();
+
+            List<jakarta.persistence.criteria.Predicate> p =
+                    new ArrayList<>();
+
             p.add(cb.equal(root.get("application").get("id"), appId));
             p.add(root.get("status").in("OPEN", "ACKNOWLEDGED"));
-            return cb.and(p.toArray(new jakarta.persistence.criteria.Predicate[0]));
-        };
-        List<SecurityFinding> activeFindings = findingRepo.findAll(findingSpec);
 
-        // Gate 6: any CRITICAL open/acknowledged finding → hard block
+            return cb.and(
+                    p.toArray(new jakarta.persistence.criteria.Predicate[0]));
+        };
+
+        List<SecurityFinding> activeFindings =
+                findingRepo.findAll(findingSpec);
+
+        // Gate 6: Any CRITICAL open/acknowledged finding → hard block
         long critCount = activeFindings.stream()
-                .filter(f -> "CRITICAL".equals(f.getSeverity())).count();
+                .filter(f -> "CRITICAL".equals(f.getSeverity()))
+                .count();
+
         if (critCount > 0) {
-            hardBlocks.add("ACTIVE_CRITICAL_VULNERABILITIES: count=" + critCount);
+            hardBlocks.add(
+                    "ACTIVE_CRITICAL_VULNERABILITIES: count=" + critCount);
         }
 
-        // Count accepted findings (reported separately, not blocked)
+        // Count accepted findings separately
         long acceptedCount = findingRepo.findAll((root, q, cb) ->
-                cb.and(cb.equal(root.get("application").get("id"), appId),
-                        cb.equal(root.get("status"), "ACCEPTED"))).size();
+                cb.and(
+                        cb.equal(root.get("application").get("id"), appId),
+                        cb.equal(root.get("status"), "ACCEPTED")
+                )).size();
 
-        // ── 3. Score calculation ────────────────────────────────
+        // ── 3. Score calculation ───────────────────────────────
 
         // Application criticality
         int critPoints = switch (app.getCriticality()) {
@@ -131,27 +180,47 @@ public class ReleaseRiskPolicy {
             case "MEDIUM" -> 10;
             default -> 5;
         };
+
         breakdown.put("criticalityPoints", critPoints);
         breakdown.put("applicationCriticality", app.getCriticality());
 
         // Internet-facing bonus
         int exposurePoints = app.isInternetFacing() ? 10 : 0;
+
         breakdown.put("internetFacingPoints", exposurePoints);
 
         // Vulnerability points from active findings
         int vulnPoints = 0;
+
         Map<String, Integer> sevCounts = new LinkedHashMap<>();
+
         Map<String, Integer> sevWeights = Map.of(
-                "CRITICAL", 30, "HIGH", 15, "MEDIUM", 5, "LOW", 1, "INFO", 0, "UNKNOWN", 0);
+                "CRITICAL", 30,
+                "HIGH", 15,
+                "MEDIUM", 5,
+                "LOW", 1,
+                "INFO", 0,
+                "UNKNOWN", 0
+        );
+
         for (SecurityFinding f : activeFindings) {
-            int w = sevWeights.getOrDefault(f.getSeverity(), 0);
-            vulnPoints += w;
-            sevCounts.merge(f.getSeverity(), 1, Integer::sum);
+
+            int weight = sevWeights.getOrDefault(
+                    f.getSeverity(), 0);
+
+            vulnPoints += weight;
+
+            sevCounts.merge(
+                    f.getSeverity(), 1, Integer::sum);
         }
+
         breakdown.put("vulnerabilityPoints", vulnPoints);
         breakdown.put("findingsBySeverity", sevCounts);
 
-        int totalScore = Math.min(critPoints + exposurePoints + vulnPoints, SCORE_CAP);
+        int totalScore = Math.min(
+                critPoints + exposurePoints + vulnPoints,
+                SCORE_CAP);
+
         breakdown.put("totalScore", totalScore);
 
         evidence.put("activeFindingsCount", activeFindings.size());
@@ -159,7 +228,9 @@ public class ReleaseRiskPolicy {
         evidence.put("criticalFindings", (int) critCount);
 
         // ── 4. Decision ────────────────────────────────────────
+
         String decision;
+
         if (!hardBlocks.isEmpty()) {
             decision = "BLOCK";
         } else if (totalScore >= 50) {
@@ -179,12 +250,18 @@ public class ReleaseRiskPolicy {
 
         try {
             return new AssessmentResult(
-                    totalScore, decision, initialStatus, POLICY_VERSION,
+                    totalScore,
+                    decision,
+                    initialStatus,
+                    POLICY_VERSION,
                     objectMapper.writeValueAsString(hardBlocks),
                     objectMapper.writeValueAsString(breakdown),
-                    objectMapper.writeValueAsString(evidence));
+                    objectMapper.writeValueAsString(evidence)
+            );
+
         } catch (Exception e) {
-            throw new IllegalStateException("Failed to serialise assessment result", e);
+            throw new IllegalStateException(
+                    "Failed to serialise assessment result", e);
         }
     }
 
