@@ -62,7 +62,7 @@ spec:
             # Temporary placeholder until the frontend CloudFront
             # distribution is created. Replace before frontend integration.
             - name: APP_CORS_ALLOWED_ORIGINS
-              value: "https://scs-frontend-not-deployed.invalid"
+              value: "https://d1gfp627ogszt8.cloudfront.net"
 
             - name: JAVA_TOOL_OPTIONS
               value: "-XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError"

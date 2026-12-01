@@ -1,0 +1,73 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: scs-backend
+  namespace: scs
+  labels:
+    app.kubernetes.io/name: scs-backend
+    app.kubernetes.io/part-of: supplychain-sentinel
+  annotations:
+    # AWS Load Balancer Controller annotations
+    # kubernetes.io/ingress.class is the legacy annotation form.
+    # spec.ingressClassName (below) is the current supported approach.
+
+    # Internet-facing ALB placed in the public subnets.
+    # Its security group allows inbound only from CloudFront (Terraform-managed).
+    alb.ingress.kubernetes.io/scheme: internet-facing
+
+    # IP target type routes directly to pod IPs — no node-port hops.
+    # Requires VPC CNI (already installed on this cluster).
+    alb.ingress.kubernetes.io/target-type: ip
+
+    # HTTP only on port 80. No HTTPS because we have no domain and
+    # cannot issue a trusted cert for the ALB-generated hostname.
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80}]'
+
+    # The ALB and pods are in the same VPC; keep affinity off for dev.
+    alb.ingress.kubernetes.io/target-group-attributes: stickiness.enabled=false
+
+    # Health check: /actuator/health is in SecurityConfig.java permitAll()
+    # so it does not require authentication. Returns 200 when the pod is ready.
+    alb.ingress.kubernetes.io/healthcheck-path: /actuator/health
+    alb.ingress.kubernetes.io/healthcheck-protocol: HTTP
+    alb.ingress.kubernetes.io/healthcheck-port: "8080"
+    alb.ingress.kubernetes.io/success-codes: "200"
+
+    # Subnets: use the public subnets so the ALB is internet-facing.
+    # These are the same subnet IDs managed by Terraform.
+    # Values verified from the deployed infrastructure:
+    #   scs-dev-public-a → subnet-050d1470178fd19e8
+    #   scs-dev-public-b → subnet-006d198c642f828f8
+    alb.ingress.kubernetes.io/subnets: subnet-050d1470178fd19e8,subnet-006d198c642f828f8
+
+    # Security group: allow CloudFront prefix list inbound only.
+    # This is managed by Terraform (aws_security_group.alb).
+    # Obtain the SG ID from: terraform output alb_security_group_id
+    # Replace the placeholder below with the actual SG ID before applying.
+    alb.ingress.kubernetes.io/security-groups: "sg-0b3e1107813ec55e8"
+
+    # X-Origin-Verify enforcement.
+    # The ALB listener rule returns 403 for requests that do not carry
+    # the correct X-Origin-Verify header value.
+    # The secret value is managed by Terraform in Secrets Manager:
+    #   scs-dev/cloudfront/origin-verify
+    # Retrieve it with:
+    #   aws secretsmanager get-secret-value \
+    #     --secret-id scs-dev/cloudfront/origin-verify \
+    #     --query SecretString --output text
+    # Then replace the placeholder in the condition below.
+    alb.ingress.kubernetes.io/conditions.scs-backend: >
+      [{"field":"http-header","httpHeaderConfig":{"httpHeaderName":"X-Origin-Verify","values":["REPLACE_WITH_SECRET_FROM_SECRETS_MANAGER"]}}]
+
+spec:
+  ingressClassName: alb
+  rules:
+    - http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: scs-backend
+                port:
+                  number: 8080
