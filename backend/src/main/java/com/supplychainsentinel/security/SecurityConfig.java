@@ -18,6 +18,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+
 
 import java.time.Instant;
 
@@ -53,6 +55,15 @@ public class SecurityConfig {
         this.ingestionKeyFilter = ingestionKeyFilter;
         this.userDetailsService = userDetailsService;
         this.objectMapper = objectMapper;
+    }
+
+    @Bean
+    public FilterRegistrationBean<IngestionKeyFilter> ingestionKeyFilterRegistration(
+            IngestionKeyFilter filter) {
+        FilterRegistrationBean<IngestionKeyFilter> registration =
+                new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
     }
 
     @Bean

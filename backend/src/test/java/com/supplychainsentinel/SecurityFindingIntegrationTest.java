@@ -1,3 +1,4 @@
+
 package com.supplychainsentinel;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -200,8 +201,14 @@ class SecurityFindingIntegrationTest {
                 .header(INGESTION_HEADER, INGESTION_KEY)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                    {"applicationKey":"%s","scanner":"trivy","reportFormat":"SNYK",
-                     "scanTimestamp":"2026-11-05T10:00:00Z","report":{}}
+                    {
+                        "applicationKey":"%s",
+                        "scanner":"trivy",
+                        "reportFormat":"SNYK",
+                        "scanStatus":"SUCCEEDED",
+                        "scanTimestamp":"2026-11-05T10:00:00Z",
+                        "report":{}
+                    }
                     """.formatted(APP_KEY)))
             .andExpect(status().isBadRequest());
     }
@@ -412,6 +419,7 @@ class SecurityFindingIntegrationTest {
                 %s
                 "scanner":"trivy",
                 "reportFormat":"TRIVY_JSON",
+                "scanStatus":"SUCCEEDED",
                 "scanTimestamp":"2026-11-05T10:00:00Z",
                 "report":{
                     "Results":[
@@ -452,6 +460,7 @@ class SecurityFindingIntegrationTest {
                 "applicationKey":"%s",
                 "scanner":"codeql",
                 "reportFormat":"SARIF",
+                "scanStatus":"SUCCEEDED",
                 "scanTimestamp":"2026-11-05T10:00:00Z",
                 "report":{
                     "version":"2.1.0",

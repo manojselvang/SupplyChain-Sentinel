@@ -1,3 +1,4 @@
+
 package com.supplychainsentinel;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -292,6 +293,7 @@ class ScanTraceabilityIntegrationTest {
                         "applicationKey":"%s",
                         "scanner":"trivy",
                         "reportFormat":"TRIVY_JSON",
+                        "scanStatus":"SUCCEEDED",
                         "scanTimestamp":"%s",
                         "report":{
                             "Results":[{
@@ -330,12 +332,15 @@ class ScanTraceabilityIntegrationTest {
     private static void assertTrue(boolean condition, String message) {
         org.junit.jupiter.api.Assertions.assertTrue(condition, message);
     }
+
     private static void assertFalse(boolean condition, String message) {
         org.junit.jupiter.api.Assertions.assertFalse(condition, message);
     }
+
     private static void assertEquals(Object expected, Object actual, String message) {
         org.junit.jupiter.api.Assertions.assertEquals(expected, actual, message);
     }
+
     private static void assertNotEquals(Object expected, Object actual, String message) {
         org.junit.jupiter.api.Assertions.assertNotEquals(expected, actual, message);
     }

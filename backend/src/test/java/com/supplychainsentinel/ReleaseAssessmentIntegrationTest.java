@@ -114,14 +114,25 @@ class ReleaseAssessmentIntegrationTest {
     }
 
     private void seedScan() {
-        InventoryApplication app = applicationRepository.findById(appId).orElseThrow();
-        PipelineRun run = pipelineRunRepository.findById(runId).orElseThrow();
+        seedScan("SUCCEEDED", DIGEST);
+    }
+
+    private void seedScan(String status, String digest) {
+        InventoryApplication app =
+                applicationRepository.findById(appId).orElseThrow();
+
+        PipelineRun run =
+                pipelineRunRepository.findById(runId).orElseThrow();
+
         SecurityScan scan = new SecurityScan();
         scan.setApplication(app);
         scan.setPipelineRun(run);
         scan.setScanner("trivy");
         scan.setReportFormat("TRIVY_JSON");
+        scan.setArtifactDigest(digest);
+        scan.setScanStatus(status);
         scan.setScanTimestamp(Instant.now());
+
         scanRepository.saveAndFlush(scan);
     }
 
@@ -375,6 +386,62 @@ class ReleaseAssessmentIntegrationTest {
             .andExpect(jsonPath("$.decision").value("BLOCK"));
     }
 
+@Test
+void blockedWhenSecurityScanFailed() throws Exception {
+    seedSbom();
+    seedVerification();
+    seedScan("FAILED", DIGEST);
+
+    assertReleaseGateBlockedForMissingSuccessfulScan();
+}
+
+@Test
+void blockedWhenSecurityScanStatusUnknown() throws Exception {
+    seedSbom();
+    seedVerification();
+    seedScan("UNKNOWN", DIGEST);
+
+    assertReleaseGateBlockedForMissingSuccessfulScan();
+}
+
+@Test
+void blockedWhenSecurityScanHasNoArtifactDigest() throws Exception {
+    seedSbom();
+    seedVerification();
+    seedScan("SUCCEEDED", null);
+
+    assertReleaseGateBlockedForMissingSuccessfulScan();
+}
+
+    @Test
+    void blockedWhenSecurityScanArtifactDigestMismatch() throws Exception {
+        seedSbom();
+        seedVerification();
+
+        String differentDigest =
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+        seedScan("SUCCEEDED", differentDigest);
+
+        assertReleaseGateBlockedForMissingSuccessfulScan();
+    }
+
+    private void assertReleaseGateBlockedForMissingSuccessfulScan() throws Exception {
+        String body =
+                "{\"applicationKey\":\"ras-app\",\"pipelineRunId\":\"%s\"}"
+                        .formatted(runId);
+
+        mockMvc.perform(post("/api/v1/integrations/release-gates/evaluate")
+                        .header(INGESTION_HEADER, INGESTION_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.decision").value("BLOCK"))
+                .andExpect(jsonPath("$.hardBlockReasons")
+                        .value(org.hamcrest.Matchers.hasItem(
+                                "NO_SUCCESSFUL_SECURITY_SCAN_FOR_ARTIFACT")));
+    }
+
     @Test
     void blockedWhenActiveCriticalFinding() throws Exception {
         seedPassEvidence();
@@ -591,6 +658,16 @@ class ReleaseAssessmentIntegrationTest {
         String body = "{\"applicationKey\":\"ras-app\",\"pipelineRunId\":\"%s\"}".formatted(runId);
         mockMvc.perform(post("/api/v1/integrations/release-gates/evaluate")
                 .header(INGESTION_HEADER, "wrong-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+            .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void ciReleaseGateMissingKeyRejected() throws Exception {
+        String body = "{\"applicationKey\":\"ras-app\",\"pipelineRunId\":\"%s\"}".formatted(runId);
+
+        mockMvc.perform(post("/api/v1/integrations/release-gates/evaluate")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body))
             .andExpect(status().isUnauthorized());
