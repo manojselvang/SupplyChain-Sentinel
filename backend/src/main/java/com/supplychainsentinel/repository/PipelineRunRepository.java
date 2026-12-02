@@ -1,3 +1,4 @@
+
 package com.supplychainsentinel.repository;
 
 import com.supplychainsentinel.entity.PipelineRun;
@@ -11,8 +12,11 @@ import java.util.UUID;
 public interface PipelineRunRepository extends JpaRepository<PipelineRun, UUID>,
         JpaSpecificationExecutor<PipelineRun> {
 
-    Optional<PipelineRun> findByProviderAndRepositoryUrlAndExternalRunId(
-            String provider, String repositoryUrl, String externalRunId);
+    Optional<PipelineRun> findByApplication_IdAndProviderAndRepositoryUrlAndExternalRunId(
+            UUID applicationId,
+            String provider,
+            String repositoryUrl,
+            String externalRunId);
 
     // ── Dashboard aggregation queries ─────────────────────────
 

@@ -244,6 +244,65 @@ class PipelineRunIntegrationTest {
             .andExpect(jsonPath("$.artifactVersion").value("2.0.0"));
     }
 
+    @Test
+    void sameExternalRunIdAcrossDifferentApplicationsCreatesIndependentRuns()
+            throws Exception {
+
+        // Create a second registered application
+        InventoryApplication secondApp = new InventoryApplication();
+        secondApp.setApplicationKey("pipe-test-app-2");
+        secondApp.setName("Pipeline Test App 2");
+        secondApp.setCriticality("HIGH");
+        secondApp.setLifecycleStatus("ACTIVE");
+        secondApp.setDataClassification("INTERNAL");
+        secondApp.setHostingEnvironment("AWS");
+        secondApp.setInternetFacing(false);
+        applicationRepository.saveAndFlush(secondApp);
+
+        // Submit the run for the first application
+        mockMvc.perform(post("/api/v1/integrations/pipeline-runs")
+                .header(INGESTION_HEADER, INGESTION_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                        "applicationKey": "pipe-test-app",
+                        "provider": "JENKINS",
+                        "externalRunId": "shared-run-1",
+                        "workflowName": "build",
+                        "repositoryUrl": "https://github.com/org/repo",
+                        "branchName": "main",
+                        "commitSha": "abc123",
+                        "status": "RUNNING",
+                        "startedAt": "2026-11-04T10:00:00Z"
+                    }
+                    """))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.applicationName")
+                    .value("Pipeline Test App"));
+
+        // Submit the same run identity for the second application.
+        // This must create a separate pipeline run.
+        mockMvc.perform(post("/api/v1/integrations/pipeline-runs")
+                .header(INGESTION_HEADER, INGESTION_KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                        "applicationKey": "pipe-test-app-2",
+                        "provider": "JENKINS",
+                        "externalRunId": "shared-run-1",
+                        "workflowName": "build",
+                        "repositoryUrl": "https://github.com/org/repo",
+                        "branchName": "main",
+                        "commitSha": "abc123",
+                        "status": "RUNNING",
+                        "startedAt": "2026-11-04T10:00:00Z"
+                    }
+                    """))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.applicationName")
+                    .value("Pipeline Test App 2"));
+    }
+
     // ── Read endpoints ───────────────────────────────────────
 
     @Test
