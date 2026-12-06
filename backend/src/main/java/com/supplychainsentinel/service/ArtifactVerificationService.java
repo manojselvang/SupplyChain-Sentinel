@@ -70,26 +70,38 @@ public class ArtifactVerificationService {
             }
         }
 
-        // Validate immutable artifact reference contains a SHA-256 digest
+        // Validate immutable artifact reference contains a well-formed SHA-256 digest
         String ref = request.artifactReference();
         if (!ref.contains("@sha256:")) {
             throw new IllegalArgumentException(
                     "Artifact reference must be pinned by SHA-256 digest (e.g. registry/app@sha256:...)");
         }
 
-        // Extract digest from reference and compare with provided digest
+        // The digest embedded in the reference is authoritative and must be a
+        // well-formed SHA-256 value: exactly 64 hex characters at the end of the
+        // reference. A null extraction result is never accepted silently.
         String refDigest = extractDigestFromReference(ref);
-        if (request.artifactDigest() != null && refDigest != null
+        if (refDigest == null) {
+            throw new IllegalArgumentException(
+                    "artifactReference must end with '@sha256:' followed by exactly 64 hex characters, got: " + ref);
+        }
+
+        // Resolve the digest to persist. The reference digest is authoritative:
+        // an omitted artifactDigest is populated from the reference; a supplied
+        // one must match exactly (case-insensitive).
+        if (request.artifactDigest() != null
                 && !request.artifactDigest().equalsIgnoreCase(refDigest)) {
             throw new IllegalArgumentException(
                     "artifactDigest does not match the digest in artifactReference");
         }
+        String digestToPersist = refDigest;
 
-        // If pipeline run has an artifact digest, verify match
+        // If the pipeline run has an artifact digest, it must match the reference
+        // digest. This check is NOT skipped when the caller omits artifactDigest,
+        // because the reference digest is always present at this point.
         if (pipelineRun != null && pipelineRun.getArtifactDigest() != null
                 && !pipelineRun.getArtifactDigest().isBlank()
-                && request.artifactDigest() != null
-                && !pipelineRun.getArtifactDigest().equalsIgnoreCase(request.artifactDigest())) {
+                && !pipelineRun.getArtifactDigest().equalsIgnoreCase(refDigest)) {
             throw new IllegalArgumentException(
                     "artifactDigest does not match the pipeline run's artifact digest");
         }
@@ -119,7 +131,7 @@ public class ArtifactVerificationService {
         av.setApplication(app);
         av.setPipelineRun(pipelineRun);
         av.setArtifactReference(ref);
-        av.setArtifactDigest(request.artifactDigest());
+        av.setArtifactDigest(digestToPersist);
         av.setVerificationTool("COSIGN");
         av.setVerificationMode(request.verificationMode());
         av.setVerificationStatus(request.verificationStatus());
@@ -178,17 +190,19 @@ public class ArtifactVerificationService {
 
     // ── Helpers ───────────────────────────────────────────────
 
+    /**
+     * Digest pinned by an artifact reference must appear as
+     * '@sha256:' followed by exactly 64 hex characters at the very end of
+     * the reference. Short, oversized, non-hex, or trailing-character
+     * forms are rejected (returns null).
+     */
+    private static final java.util.regex.Pattern DIGEST_IN_REFERENCE =
+            java.util.regex.Pattern.compile("@sha256:([0-9a-fA-F]{64})$");
+
     private static String extractDigestFromReference(String ref) {
-        int idx = ref.indexOf("@sha256:");
-        if (idx < 0) return null;
-        String after = ref.substring(idx + 8);
-        // Take the hex part (stop at any non-hex character)
-        StringBuilder sb = new StringBuilder();
-        for (char c : after.toCharArray()) {
-            if (Character.isDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
-                sb.append(c);
-            } else break;
-        }
-        return sb.length() == 64 ? sb.toString() : null;
+        java.util.regex.Matcher m = DIGEST_IN_REFERENCE.matcher(ref);
+        return m.find()
+                ? m.group(1).toLowerCase(java.util.Locale.ROOT)
+                : null;
     }
 }
