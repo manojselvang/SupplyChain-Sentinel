@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -28,7 +29,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * Integration tests for the dashboard summary endpoint.
  *
  * Verifies KPI counts, distribution metrics, recent applications,
- * empty-database behaviour, and RBAC for all five roles.
+ * empty-database behaviour, and RBAC for all five roles. A defensive
+ * database wipe at setup keeps the count-based assertions independent
+ * of execution order and of leftovers from previous runs.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -38,6 +41,7 @@ class DashboardIntegrationTest {
 
     @Autowired private MockMvc mockMvc;
     @Autowired private ObjectMapper objectMapper;
+    @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private UserRepository userRepository;
     @Autowired private RoleRepository roleRepository;
     @Autowired private PasswordEncoder passwordEncoder;
@@ -53,6 +57,10 @@ class DashboardIntegrationTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        // Defensive wipe: these tests assert absolute counts, so they must
+        // not depend on execution order or on leftover rows.
+        TestDatabaseCleaner.clean(jdbcTemplate);
+
         Role adminRole = roleRepository.findByName("ADMIN").orElseThrow();
         Role seRole = roleRepository.findByName("SECURITY_ENGINEER").orElseThrow();
         Role devRole = roleRepository.findByName("DEVELOPER").orElseThrow();

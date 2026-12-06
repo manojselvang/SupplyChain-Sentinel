@@ -71,7 +71,8 @@
         <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
-            <scope>runtime</scope>
+            <!-- compile scope: SecurityFindingService reads the driver's
+                 ServerErrorMessage to identify the idempotency constraint -->
         </dependency>
         <dependency>
             <groupId>org.flywaydb</groupId>

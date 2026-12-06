@@ -19,6 +19,9 @@ public record SecurityScanIngestionRequest(
         @NotBlank(message = "scanner is required")
         String scanner,
 
+        @NotBlank(message = "externalScanId is required")
+        String externalScanId,
+
         @NotBlank(message = "reportFormat is required")
         @Pattern(
                 regexp = "TRIVY_JSON|SARIF",

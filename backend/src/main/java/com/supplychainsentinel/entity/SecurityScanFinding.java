@@ -23,6 +23,14 @@ public class SecurityScanFinding {
     @Column(name = "id", updatable = false, nullable = false)
     private UUID id;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "scan_id", nullable = false, insertable = false, updatable = false)
+    private SecurityScan scan;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "finding_id", nullable = false, insertable = false, updatable = false)
+    private SecurityFinding finding;
+
     @Column(name = "scan_id", nullable = false)
     private UUID scanId;
 
@@ -36,6 +44,8 @@ public class SecurityScanFinding {
     public SecurityScanFinding() { }
 
     public UUID getId() { return id; }
+    public SecurityScan getScan() { return scan; }
+    public SecurityFinding getFinding() { return finding; }
     public UUID getScanId() { return scanId; }
     public void setScanId(UUID scanId) { this.scanId = scanId; }
     public UUID getFindingId() { return findingId; }

@@ -1,232 +1,176 @@
-
 package com.supplychainsentinel.service;
 
 import com.supplychainsentinel.dto.*;
 import com.supplychainsentinel.entity.*;
-import com.supplychainsentinel.exception.AuthException;
+import com.supplychainsentinel.exception.ConflictException;
 import com.supplychainsentinel.exception.ResourceNotFoundException;
 import com.supplychainsentinel.mapper.SecurityFindingMapper;
-import com.supplychainsentinel.repository.*;
-import com.supplychainsentinel.service.scanner.NormalizedFinding;
-import com.supplychainsentinel.service.scanner.ScannerParser;
+import com.supplychainsentinel.repository.SecurityFindingRepository;
 import jakarta.persistence.criteria.Predicate;
+import org.postgresql.util.PSQLException;
+import org.postgresql.util.ServerErrorMessage;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
 
+/**
+ * Orchestrates security scan ingestion with idempotency support.
+ *
+ * <p>Transaction boundaries: this class deliberately runs ingestScan WITHOUT
+ * a transaction. Each unit of work (lookup, creation, cached-response build)
+ * runs in its own transaction on {@link SecurityScanTransactionService},
+ * invoked through the Spring proxy. This is what makes recovery possible:
+ * a unique constraint violation inside createScan's transaction rolls back
+ * only that transaction, and this orchestrator can then re-query and answer
+ * 200 or 409. If ingestScan itself were transactional, the shared transaction
+ * would be marked rollback-only by the violation and every outcome would fail.
+ *
+ * <p>Idempotency rules:
+ * <ul>
+ *   <li>Same (app, scanner, externalScanId) + same fingerprint → 200, return cached response</li>
+ *   <li>Same (app, scanner, externalScanId) + different fingerprint → 409 Conflict</li>
+ *   <li>Different externalScanId → creates new scan record</li>
+ *   <li>Concurrent identical submissions → exactly one 201, others get 200 with the same scan</li>
+ *   <li>Concurrent conflicting submissions → one 201, others get 409</li>
+ * </ul>
+ */
 @Service
 public class SecurityFindingService {
 
-    private final SecurityFindingRepository findingRepository;
-    private final SecurityScanRepository scanRepository;
-    private final SecurityScanFindingRepository scanFindingRepository;
-    private final ApplicationRepository applicationRepository;
-    private final PipelineRunRepository pipelineRunRepository;
-    private final Map<String, ScannerParser> parsers;
+    private static final Logger log = LoggerFactory.getLogger(SecurityFindingService.class);
 
-    public SecurityFindingService(
-            SecurityFindingRepository findingRepository,
-            SecurityScanRepository scanRepository,
-            SecurityScanFindingRepository scanFindingRepository,
-            ApplicationRepository applicationRepository,
-            PipelineRunRepository pipelineRunRepository,
-            List<ScannerParser> parserList
-    ) {
-        this.findingRepository = findingRepository;
-        this.scanRepository = scanRepository;
-        this.scanFindingRepository = scanFindingRepository;
-        this.applicationRepository = applicationRepository;
-        this.pipelineRunRepository = pipelineRunRepository;
+    private final SecurityScanTransactionService transactionService;
 
-        this.parsers = new HashMap<>();
-        parserList.forEach(p -> this.parsers.put(p.reportFormat(), p));
+    public SecurityFindingService(SecurityScanTransactionService transactionService) {
+        this.transactionService = transactionService;
     }
 
-    // ── Ingestion ─────────────────────────────────────────────
+    /**
+     * Result of scan ingestion, including whether the scan was newly created.
+     */
+    public record IngestionResult(SecurityScanResponse response, boolean isNewScan) {}
 
-    @Transactional
-    public SecurityScanResponse ingestScan(SecurityScanIngestionRequest request) {
+    /**
+     * Main entry point for scan ingestion with idempotency and concurrency handling.
+     *
+     * <p>Flow:
+     * 1. Compute the request fingerprint
+     * 2. Look up an existing scan with the same (app, scanner, externalScanId)
+     * 3. If it exists: identical fingerprint → cached 200; different → 409
+     * 4. If not: create the scan in its own transaction (201)
+     * 5. On a unique constraint violation from a concurrent duplicate: re-query
+     *    and answer 200 (identical evidence) or 409 (conflicting evidence)
+     */
+    public IngestionResult ingestScan(SecurityScanIngestionRequest request) {
+        // 1. Compute fingerprint
+        String fingerprint = transactionService.computeFingerprint(request);
 
-        // Resolve application
-        InventoryApplication app = applicationRepository
+        // 2. Resolve application and check for an existing scan by idempotency key
+        InventoryApplication app = transactionService.getApplicationRepository()
                 .findByApplicationKey(request.applicationKey())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Unknown application key: " + request.applicationKey()));
 
-        // Optionally resolve pipeline run
-        PipelineRun pipelineRun = null;
+        Optional<SecurityScan> existing = transactionService.findExistingScan(
+                app.getId(), request.scanner(), request.externalScanId());
 
-        if (request.pipelineRunId() != null) {
-            pipelineRun = pipelineRunRepository.findById(request.pipelineRunId())
-                    .orElseThrow(() -> new AuthException(
-                            "Unknown pipeline run ID: " + request.pipelineRunId(),
-                            HttpStatus.BAD_REQUEST));
+        if (existing.isPresent()) {
+            SecurityScan scan = existing.get();
 
-            // Ensure the pipeline run belongs to the same application
-            if (!pipelineRun.getApplication().getId().equals(app.getId())) {
-                throw new AuthException(
-                        "Pipeline run does not belong to application "
-                                + request.applicationKey(),
-                        HttpStatus.BAD_REQUEST);
-            }
-        }
-
-        // Validate scanner execution status
-        boolean scanSucceeded = "SUCCEEDED".equals(request.scanStatus());
-
-        if (!scanSucceeded && !"FAILED".equals(request.scanStatus())) {
-            throw new IllegalArgumentException(
-                    "scanStatus must be SUCCEEDED or FAILED");
-        }
-
-        // A successful scan must provide a report
-        if (scanSucceeded &&
-                (request.report() == null
-                        || request.report().isNull()
-                        || request.report().isMissingNode())) {
-            throw new IllegalArgumentException(
-                    "A report is required when scanStatus is SUCCEEDED");
-        }
-
-        // Parse findings only when the scanner completed successfully
-        List<NormalizedFinding> normalized = new ArrayList<>();
-
-        if (scanSucceeded) {
-            ScannerParser parser = parsers.get(request.reportFormat());
-
-            if (parser == null) {
-                throw new IllegalArgumentException(
-                        "Unsupported reportFormat: " + request.reportFormat());
+            if (fingerprint.equals(scan.getRequestFingerprint())) {
+                // Identical retry → return the cached response (200)
+                log.info("Idempotent repeat of scan {} for app {} scanner {} externalId {}",
+                        scan.getId(), app.getName(), request.scanner(), request.externalScanId());
+                return new IngestionResult(
+                        transactionService.buildCachedResponse(scan.getId()), false);
             }
 
-            normalized = parser.parse(
-                    request.scanner(),
-                    request.report(),
-                    app.getId());
+            // Same idempotency key, different evidence → 409
+            log.warn("Conflict: externalScanId {} reused with different evidence for app {} scanner {}",
+                    request.externalScanId(), app.getName(), request.scanner());
+            throw new ConflictException(
+                    "External scan ID '" + request.externalScanId() + "' already exists with different scan evidence. " +
+                    "Provide a new externalScanId or submit identical evidence.");
         }
 
-        // Persist scan execution evidence
-        SecurityScan scan = new SecurityScan();
-        scan.setApplication(app);
-        scan.setPipelineRun(pipelineRun);
-        scan.setScanner(request.scanner());
-        scan.setReportFormat(request.reportFormat());
-        scan.setArtifactDigest(request.artifactDigest());
-        scan.setScanStatus(request.scanStatus());
-        scan.setScanTimestamp(request.scanTimestamp());
-
-        scanRepository.save(scan);
-
-        // ── Upsert findings ────────────────────────────────────
-
-        int newCount = 0;
-        int updatedCount = 0;
-
-        List<SecurityFindingResponse> responses = new ArrayList<>();
-
-        for (NormalizedFinding nf : normalized) {
-
-            Optional<SecurityFinding> existing =
-                    findingRepository.findByApplicationIdAndFingerprint(
-                            app.getId(),
-                            nf.fingerprint());
-
-            SecurityFinding finding;
-
-            if (existing.isPresent()) {
-
-                // Update last seen and mutable metadata.
-                // Preserve firstSeen and triage status.
-                finding = existing.get();
-
-                finding.setLastSeen(request.scanTimestamp());
-                finding.setScanner(nf.scanner());
-
-                if (nf.fixedVersion() != null) {
-                    finding.setFixedVersion(nf.fixedVersion());
-                }
-
-                if (nf.remediationUrl() != null) {
-                    finding.setRemediationUrl(nf.remediationUrl());
-                }
-
-                if (nf.affectedLocation() != null) {
-                    finding.setAffectedLocation(nf.affectedLocation());
-                }
-
-                if (pipelineRun != null) {
-                    finding.setPipelineRun(pipelineRun);
-                }
-
-                updatedCount++;
-
-            } else {
-
-                finding = new SecurityFinding();
-
-                finding.setApplication(app);
-                finding.setPipelineRun(pipelineRun);
-                finding.setFingerprint(nf.fingerprint());
-                finding.setScanner(nf.scanner());
-                finding.setVulnerabilityId(nf.vulnerabilityId());
-                finding.setRuleId(nf.ruleId());
-                finding.setTitle(nf.title());
-                finding.setDescription(nf.description());
-                finding.setSeverity(nf.severity());
-                finding.setAffectedPackage(nf.affectedPackage());
-                finding.setInstalledVersion(nf.installedVersion());
-                finding.setFixedVersion(nf.fixedVersion());
-                finding.setAffectedLocation(nf.affectedLocation());
-                finding.setRemediationUrl(nf.remediationUrl());
-                finding.setStatus("OPEN");
-                finding.setFirstSeen(request.scanTimestamp());
-                finding.setLastSeen(request.scanTimestamp());
-
-                newCount++;
+        // 3. No existing scan with this idempotency key → create one in its own transaction
+        try {
+            SecurityScanResponse response = transactionService.createScan(request, fingerprint);
+            return new IngestionResult(response, true);
+        } catch (DataIntegrityViolationException e) {
+            // 4. A concurrent request may have committed this idempotency key first.
+            // Recovery runs ONLY when the violation is exactly the idempotency
+            // unique constraint, identified through the PostgreSQL driver's
+            // structured server error. Every other integrity violation is
+            // rethrown unchanged. The creation transaction has fully rolled
+            // back; the re-query reads what the winner committed.
+            if (!isIdempotencyConflict(e)) {
+                log.error("DataIntegrityViolationException not caused by the idempotency constraint - rethrowing", e);
+                throw e;
             }
 
-            findingRepository.save(finding);
+            log.warn("Concurrent duplicate detected for externalScanId {} scanner {}, returning existing",
+                    request.externalScanId(), request.scanner());
 
-            // Create scan-to-finding junction record
-            // for historical traceability.
-            if (!scanFindingRepository.existsByScanIdAndFindingId(
-                    scan.getId(),
-                    finding.getId())) {
+            Optional<SecurityScan> concurrent = transactionService.findExistingScan(
+                    app.getId(), request.scanner(), request.externalScanId());
 
-                SecurityScanFinding junction = new SecurityScanFinding();
+            if (concurrent.isPresent()) {
+                SecurityScan scan = concurrent.get();
 
-                junction.setScanId(scan.getId());
-                junction.setFindingId(finding.getId());
+                if (fingerprint.equals(scan.getRequestFingerprint())) {
+                    // Identical evidence - return the winner's cached response (200)
+                    return new IngestionResult(
+                            transactionService.buildCachedResponse(scan.getId()), false);
+                }
 
-                scanFindingRepository.save(junction);
+                // Different evidence - the winner's scan stands, ours is rejected
+                throw new ConflictException(
+                        "Concurrent request created scan with different evidence. " +
+                        "Your request was rejected to prevent data inconsistency.");
             }
 
-            responses.add(SecurityFindingMapper.toDto(finding));
+            log.error("Idempotency constraint violation but scan not found after rollback", e);
+            throw e;
         }
-
-        findingRepository.flush();
-
-        return new SecurityScanResponse(
-                scan.getId(),
-                app.getId(),
-                app.getName(),
-                pipelineRun != null ? pipelineRun.getId() : null,
-                request.scanner(),
-                request.reportFormat(),
-                request.scanTimestamp(),
-                normalized.size(),
-                newCount,
-                updatedCount,
-                responses
-        );
     }
 
     // ── Read: list ────────────────────────────────────────────
+
+    /**
+     * PostgreSQL name of the V12 idempotency unique constraint
+     * (V12__security_scan_idempotency.sql: uq_security_scan_external_id).
+     */
+    static final String IDEMPOTENCY_CONSTRAINT = "uq_security_scan_external_id";
+
+    /**
+     * Reports whether the exception chain is a violation of exactly the
+     * security-scan idempotency unique constraint.
+     *
+     * <p>Walks the full cause chain to the underlying PostgreSQL
+     * {@link PSQLException} and reads the constraint name from the driver's
+     * structured {@link ServerErrorMessage}. If no PSQLException with a server
+     * error is present, or the server error carries no constraint name, this
+     * returns false - the caller must then rethrow. Classification is never
+     * based on generic exception-message text.
+     */
+    static boolean isIdempotencyConflict(DataIntegrityViolationException e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof PSQLException psql) {
+                ServerErrorMessage serverError = psql.getServerErrorMessage();
+                return serverError != null
+                        && IDEMPOTENCY_CONSTRAINT.equals(serverError.getConstraint());
+            }
+        }
+        return false;
+    }
 
     @Transactional(readOnly = true)
     public Page<SecurityFindingResponse> listFindings(
@@ -279,7 +223,7 @@ public class SecurityFindingService {
             return cb.and(predicates.toArray(new Predicate[0]));
         };
 
-        return findingRepository.findAll(spec, pageable)
+        return findingRepository().findAll(spec, pageable)
                 .map(SecurityFindingMapper::toDto);
     }
 
@@ -287,8 +231,7 @@ public class SecurityFindingService {
 
     @Transactional(readOnly = true)
     public SecurityFindingResponse getFinding(UUID id) {
-
-        SecurityFinding f = findingRepository.findById(id)
+        SecurityFinding f = findingRepository().findById(id)
                 .orElseThrow(() ->
                         new ResourceNotFoundException("Finding not found: " + id));
 
@@ -305,7 +248,7 @@ public class SecurityFindingService {
         Specification<SecurityFinding> spec = (root, query, cb) ->
                 cb.equal(root.get("application").get("id"), applicationId);
 
-        return findingRepository.findAll(spec, pageable)
+        return findingRepository().findAll(spec, pageable)
                 .map(SecurityFindingMapper::toDto);
     }
 
@@ -316,15 +259,20 @@ public class SecurityFindingService {
             UUID id,
             UpdateFindingStatusRequest request) {
 
-        SecurityFinding f = findingRepository.findById(id)
+        SecurityFinding f = findingRepository().findById(id)
                 .orElseThrow(() ->
                         new ResourceNotFoundException("Finding not found: " + id));
 
         f.setStatus(request.status());
 
-        findingRepository.save(f);
-        findingRepository.flush();
+        findingRepository().save(f);
+        findingRepository().flush();
 
         return SecurityFindingMapper.toDto(f);
+    }
+
+    // Lazy-loaded to avoid circular dependency at construction time
+    private SecurityFindingRepository findingRepository() {
+        return transactionService.getFindingRepository();
     }
 }

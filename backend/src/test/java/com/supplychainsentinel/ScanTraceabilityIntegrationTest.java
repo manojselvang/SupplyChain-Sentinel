@@ -285,6 +285,10 @@ class ScanTraceabilityIntegrationTest {
     }
 
     private MvcResult ingestTrivy(String appKey, String scanTimestamp) throws Exception {
+        // Each call is a distinct scan execution, so every submission gets its
+        // own externalScanId (required by the V12 ingestion DTO). Reusing an ID
+        // with different evidence would be rejected as a 409 idempotency conflict.
+        String externalScanId = "trace-scan-" + UUID.randomUUID();
         return mockMvc.perform(post("/api/v1/integrations/security-scans")
                 .header(INGESTION_HEADER, INGESTION_KEY)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -292,6 +296,7 @@ class ScanTraceabilityIntegrationTest {
                     {
                         "applicationKey":"%s",
                         "scanner":"trivy",
+                        "externalScanId":"%s",
                         "reportFormat":"TRIVY_JSON",
                         "scanStatus":"SUCCEEDED",
                         "scanTimestamp":"%s",
@@ -310,7 +315,7 @@ class ScanTraceabilityIntegrationTest {
                             }]
                         }
                     }
-                    """.formatted(appKey, scanTimestamp)))
+                    """.formatted(appKey, externalScanId, scanTimestamp)))
             .andExpect(status().isCreated())
             .andReturn();
     }

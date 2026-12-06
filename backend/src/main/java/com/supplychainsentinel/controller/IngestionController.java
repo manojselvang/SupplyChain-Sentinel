@@ -56,8 +56,14 @@ public class IngestionController {
     public ResponseEntity<SecurityScanResponse> ingestSecurityScan(
             @Valid @RequestBody SecurityScanIngestionRequest request
     ) {
-        SecurityScanResponse result = securityFindingService.ingestScan(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(result);
+        // Ingest returns whether scan was new (201) or cached (200)
+        SecurityFindingService.IngestionResult result = securityFindingService.ingestScan(request);
+
+        if (result.isNewScan()) {
+            return ResponseEntity.status(HttpStatus.CREATED).body(result.response());
+        } else {
+            return ResponseEntity.ok(result.response());
+        }
     }
 
     @PostMapping("/sboms")

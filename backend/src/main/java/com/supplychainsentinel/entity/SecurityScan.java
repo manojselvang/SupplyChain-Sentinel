@@ -43,6 +43,18 @@ public class SecurityScan {
     @Column(name = "scan_timestamp", nullable = false)
     private Instant scanTimestamp;
 
+    @Column(name = "external_scan_id", length = 255)
+    private String externalScanId;
+
+    @Column(name = "request_fingerprint", length = 64)
+    private String requestFingerprint;
+
+    @Column(name = "new_findings_count", nullable = false)
+    private int newFindingsCount;
+
+    @Column(name = "updated_findings_count", nullable = false)
+    private int updatedFindingsCount;
+
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private Instant createdAt;
@@ -73,4 +85,36 @@ public class SecurityScan {
     public void setScanTimestamp(Instant scanTimestamp) { this.scanTimestamp = scanTimestamp; }
 
     public Instant getCreatedAt() { return createdAt; }
+
+    public String getExternalScanId() {
+    return externalScanId;
+    }
+
+    public void setExternalScanId(String externalScanId) {
+        this.externalScanId = externalScanId;
+    }
+
+    public String getRequestFingerprint() {
+        return requestFingerprint;
+    }
+
+    public void setRequestFingerprint(String requestFingerprint) {
+        this.requestFingerprint = requestFingerprint;
+    }
+
+    public int getNewFindingsCount() {
+        return newFindingsCount;
+    }
+
+    public void setNewFindingsCount(int newFindingsCount) {
+        this.newFindingsCount = newFindingsCount;
+    }
+
+    public int getUpdatedFindingsCount() {
+        return updatedFindingsCount;
+    }
+
+    public void setUpdatedFindingsCount(int updatedFindingsCount) {
+        this.updatedFindingsCount = updatedFindingsCount;
+    }
 }
