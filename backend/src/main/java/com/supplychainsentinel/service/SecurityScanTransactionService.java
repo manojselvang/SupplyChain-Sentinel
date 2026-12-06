@@ -68,7 +68,7 @@ public class SecurityScanTransactionService {
 
         this.parsers = new HashMap<>();
         parserList.forEach(p -> this.parsers.put(p.reportFormat(), p));
-        
+
         // Configure ObjectMapper for deterministic JSON serialization
         this.objectMapper = objectMapper.copy();
         this.objectMapper.configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
@@ -178,7 +178,7 @@ public class SecurityScanTransactionService {
         for (NormalizedFinding nf : normalized) {
             UpsertResult result = upsertFindingWithClassification(app, pipelineRun, nf, request.scanTimestamp());
             SecurityFinding finding = result.finding();
-            
+
             if (result.isNew()) {
                 newCount++;
             } else {
@@ -224,7 +224,7 @@ public class SecurityScanTransactionService {
      * Computes a deterministic SHA-256 fingerprint of the request evidence.
      * Uses Jackson to serialize the request fields (excluding externalScanId) into
      * a canonical JSON structure with alphabetically sorted object keys.
-     * 
+     *
      * This avoids delimiter-based ambiguity - different field combinations could
      * theoretically produce the same delimited string, but canonical JSON ensures
      * each unique evidence combination produces a unique fingerprint.
@@ -240,7 +240,7 @@ public class SecurityScanTransactionService {
             fingerprintData.put("artifactDigest", request.artifactDigest());
             fingerprintData.put("scanStatus", request.scanStatus());
             fingerprintData.put("scanTimestamp", request.scanTimestamp().toString());
-            
+
             // Canonicalize the report JSON with sorted keys
             if (request.report() != null && !request.report().isNull() && !request.report().isMissingNode()) {
                 JsonNode canonicalReport = sortKeysRecursively(request.report());
@@ -249,12 +249,12 @@ public class SecurityScanTransactionService {
 
             // Serialize to canonical JSON (sorted keys, no indentation)
             String canonicalJson = objectMapper.writeValueAsString(fingerprintData);
-            
+
             // Hash the canonical JSON
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             byte[] hash = md.digest(canonicalJson.getBytes(StandardCharsets.UTF_8));
             return String.format("%064x", new BigInteger(1, hash));
-            
+
         } catch (NoSuchAlgorithmException | JsonProcessingException e) {
             throw new IllegalStateException("Failed to compute fingerprint", e);
         }
