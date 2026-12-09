@@ -51,6 +51,22 @@ public class ReleaseAssessment {
     @Column(name = "requested_by")
     private String requestedBy;
 
+    /**
+     * CI-supplied stable identity of this gate evaluation, e.g.
+     * "${run_id}-${run_attempt}-gate". Unique together with application and
+     * pipeline run. Null for historical assessments created before V14.
+     */
+    @Column(name = "external_evaluation_id", length = 255)
+    private String externalEvaluationId;
+
+    /**
+     * SHA-256 fingerprint of the canonical policy evidence gathered at
+     * evaluation time. Used to classify an identical retry (200) versus a
+     * changed-evidence re-submission (new assessment). Null for historical rows.
+     */
+    @Column(name = "evidence_fingerprint", length = 64)
+    private String evidenceFingerprint;
+
     @Column(name = "assessed_at", nullable = false)
     private Instant assessedAt;
 
@@ -83,6 +99,10 @@ public class ReleaseAssessment {
     public void setEvidenceSnapshot(String e) { this.evidenceSnapshot = e; }
     public String getRequestedBy() { return requestedBy; }
     public void setRequestedBy(String r) { this.requestedBy = r; }
+    public String getExternalEvaluationId() { return externalEvaluationId; }
+    public void setExternalEvaluationId(String e) { this.externalEvaluationId = e; }
+    public String getEvidenceFingerprint() { return evidenceFingerprint; }
+    public void setEvidenceFingerprint(String e) { this.evidenceFingerprint = e; }
     public Instant getAssessedAt() { return assessedAt; }
     public void setAssessedAt(Instant a) { this.assessedAt = a; }
     public Instant getCreatedAt() { return createdAt; }

@@ -34,9 +34,23 @@ public class ReleaseRiskPolicy {
         this.objectMapper = objectMapper;
     }
 
-    // ── Public entry point ────────────────────────────────────
+    // ── Public entry points ───────────────────────────────────
 
+    /**
+     * Evaluate using internally chosen SBOM (unordered query, legacy path
+     * for manual assessment creation where no deterministic selection exists).
+     */
     public AssessmentResult evaluate(InventoryApplication app, PipelineRun run) {
+        return evaluate(app, run, null);
+    }
+
+    /**
+     * Evaluate with a caller-supplied pre-selected SBOM document.
+     * When {@code selectedSbom} is non-null its componentCount is used directly
+     * and no additional SBOM query is issued. When null the legacy query runs.
+     */
+    public AssessmentResult evaluate(InventoryApplication app, PipelineRun run,
+                                      SbomDocument selectedSbom) {
 
         UUID appId = app.getId();
         UUID runId = run.getId();
@@ -50,13 +64,11 @@ public class ReleaseRiskPolicy {
 
         // Gate 1: Pipeline must be SUCCESS
         if (!"SUCCESS".equals(run.getStatus())) {
-            hardBlocks.add(
-                    "PIPELINE_NOT_SUCCESSFUL: status=" + run.getStatus());
+            hardBlocks.add("PIPELINE_NOT_SUCCESSFUL: status=" + run.getStatus());
         }
 
         // Gate 2: Artifact digest must exist
         boolean hasDigest = digest != null && !digest.isBlank();
-
         if (!hasDigest) {
             hardBlocks.add("MISSING_ARTIFACT_DIGEST");
         }
@@ -69,20 +81,23 @@ public class ReleaseRiskPolicy {
         int sbomComponents = 0;
 
         if (hasDigest) {
-
-            Specification<SbomDocument> sbomSpec = (root, q, cb) ->
-                    cb.and(
-                            cb.equal(root.get("application").get("id"), appId),
-                            cb.equal(root.get("pipelineRun").get("id"), runId),
-                            cb.equal(root.get("artifactDigest"), digest)
-                    );
-
-            var sbomList = sbomRepo.findAll(sbomSpec);
-
-            hasSbom = !sbomList.isEmpty();
-
-            if (hasSbom) {
-                sbomComponents = sbomList.get(0).getComponentCount();
+            if (selectedSbom != null) {
+                // Authoritative document provided by caller — use it directly
+                hasSbom = true;
+                sbomComponents = selectedSbom.getComponentCount();
+            } else {
+                // Legacy path: unordered query (manual assessments)
+                Specification<SbomDocument> sbomSpec = (root, q, cb) ->
+                        cb.and(
+                                cb.equal(root.get("application").get("id"), appId),
+                                cb.equal(root.get("pipelineRun").get("id"), runId),
+                                cb.equal(root.get("artifactDigest"), digest)
+                        );
+                var sbomList = sbomRepo.findAll(sbomSpec);
+                hasSbom = !sbomList.isEmpty();
+                if (hasSbom) {
+                    sbomComponents = sbomList.get(0).getComponentCount();
+                }
             }
 
             if (!hasSbom) {
@@ -97,16 +112,13 @@ public class ReleaseRiskPolicy {
         boolean hasVerification = false;
 
         if (hasDigest) {
-
             Specification<ArtifactVerification> avSpec = (root, q, cb) ->
                     cb.and(
                             cb.equal(root.get("application").get("id"), appId),
                             cb.equal(root.get("artifactDigest"), digest),
                             cb.equal(root.get("verificationStatus"), "VERIFIED")
                     );
-
             hasVerification = !verificationRepo.findAll(avSpec).isEmpty();
-
             if (!hasVerification) {
                 hardBlocks.add("NO_VERIFIED_COSIGN_FOR_DIGEST");
             }
@@ -115,11 +127,9 @@ public class ReleaseRiskPolicy {
         evidence.put("hasCosignVerification", hasVerification);
 
         // Gate 5: A successful security scan must exist for this exact artifact.
-        // Application, pipeline run, scan status and artifact digest must match.
         boolean hasScan = false;
 
         if (hasDigest) {
-
             Specification<SecurityScan> scanSpec = (root, q, cb) ->
                     cb.and(
                             cb.equal(root.get("application").get("id"), appId),
@@ -127,7 +137,6 @@ public class ReleaseRiskPolicy {
                             cb.equal(root.get("scanStatus"), "SUCCEEDED"),
                             cb.equal(root.get("artifactDigest"), digest)
                     );
-
             hasScan = !scanRepo.findAll(scanSpec).isEmpty();
         }
 
@@ -140,19 +149,13 @@ public class ReleaseRiskPolicy {
         // ── 2. Gather active findings ──────────────────────────
 
         Specification<SecurityFinding> findingSpec = (root, q, cb) -> {
-
-            List<jakarta.persistence.criteria.Predicate> p =
-                    new ArrayList<>();
-
+            List<jakarta.persistence.criteria.Predicate> p = new ArrayList<>();
             p.add(cb.equal(root.get("application").get("id"), appId));
             p.add(root.get("status").in("OPEN", "ACKNOWLEDGED"));
-
-            return cb.and(
-                    p.toArray(new jakarta.persistence.criteria.Predicate[0]));
+            return cb.and(p.toArray(new jakarta.persistence.criteria.Predicate[0]));
         };
 
-        List<SecurityFinding> activeFindings =
-                findingRepo.findAll(findingSpec);
+        List<SecurityFinding> activeFindings = findingRepo.findAll(findingSpec);
 
         // Gate 6: Any CRITICAL open/acknowledged finding → hard block
         long critCount = activeFindings.stream()
@@ -160,8 +163,7 @@ public class ReleaseRiskPolicy {
                 .count();
 
         if (critCount > 0) {
-            hardBlocks.add(
-                    "ACTIVE_CRITICAL_VULNERABILITIES: count=" + critCount);
+            hardBlocks.add("ACTIVE_CRITICAL_VULNERABILITIES: count=" + critCount);
         }
 
         // Count accepted findings separately
@@ -173,7 +175,6 @@ public class ReleaseRiskPolicy {
 
         // ── 3. Score calculation ───────────────────────────────
 
-        // Application criticality
         int critPoints = switch (app.getCriticality()) {
             case "CRITICAL" -> 20;
             case "HIGH" -> 15;
@@ -184,15 +185,13 @@ public class ReleaseRiskPolicy {
         breakdown.put("criticalityPoints", critPoints);
         breakdown.put("applicationCriticality", app.getCriticality());
 
-        // Internet-facing bonus
         int exposurePoints = app.isInternetFacing() ? 10 : 0;
-
         breakdown.put("internetFacingPoints", exposurePoints);
 
-        // Vulnerability points from active findings
         int vulnPoints = 0;
 
-        Map<String, Integer> sevCounts = new LinkedHashMap<>();
+        // TreeMap: alphabetical key order, independent of database result ordering
+        Map<String, Integer> sevCounts = new TreeMap<>();
 
         Map<String, Integer> sevWeights = Map.of(
                 "CRITICAL", 30,
@@ -204,23 +203,15 @@ public class ReleaseRiskPolicy {
         );
 
         for (SecurityFinding f : activeFindings) {
-
-            int weight = sevWeights.getOrDefault(
-                    f.getSeverity(), 0);
-
+            int weight = sevWeights.getOrDefault(f.getSeverity(), 0);
             vulnPoints += weight;
-
-            sevCounts.merge(
-                    f.getSeverity(), 1, Integer::sum);
+            sevCounts.merge(f.getSeverity(), 1, Integer::sum);
         }
 
         breakdown.put("vulnerabilityPoints", vulnPoints);
         breakdown.put("findingsBySeverity", sevCounts);
 
-        int totalScore = Math.min(
-                critPoints + exposurePoints + vulnPoints,
-                SCORE_CAP);
-
+        int totalScore = Math.min(critPoints + exposurePoints + vulnPoints, SCORE_CAP);
         breakdown.put("totalScore", totalScore);
 
         evidence.put("activeFindingsCount", activeFindings.size());
@@ -230,7 +221,6 @@ public class ReleaseRiskPolicy {
         // ── 4. Decision ────────────────────────────────────────
 
         String decision;
-
         if (!hardBlocks.isEmpty()) {
             decision = "BLOCK";
         } else if (totalScore >= 50) {
@@ -241,7 +231,6 @@ public class ReleaseRiskPolicy {
             decision = "PASS";
         }
 
-        // Initial assessment status
         String initialStatus = switch (decision) {
             case "BLOCK" -> "BLOCKED";
             case "PASS" -> "PENDING_APPROVAL";
@@ -258,10 +247,8 @@ public class ReleaseRiskPolicy {
                     objectMapper.writeValueAsString(breakdown),
                     objectMapper.writeValueAsString(evidence)
             );
-
         } catch (Exception e) {
-            throw new IllegalStateException(
-                    "Failed to serialise assessment result", e);
+            throw new IllegalStateException("Failed to serialise assessment result", e);
         }
     }
 

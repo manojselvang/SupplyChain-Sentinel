@@ -428,14 +428,14 @@ void blockedWhenSecurityScanHasNoArtifactDigest() throws Exception {
 
     private void assertReleaseGateBlockedForMissingSuccessfulScan() throws Exception {
         String body =
-                "{\"applicationKey\":\"ras-app\",\"pipelineRunId\":\"%s\"}"
-                        .formatted(runId);
+                "{\"applicationKey\":\"ras-app\",\"pipelineRunId\":\"%s\",\"externalEvaluationId\":\"gate-%s\"}"
+                        .formatted(runId, UUID.randomUUID());
 
         mockMvc.perform(post("/api/v1/integrations/release-gates/evaluate")
                         .header(INGESTION_HEADER, INGESTION_KEY)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
-                .andExpect(status().isOk())
+                .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.decision").value("BLOCK"))
                 .andExpect(jsonPath("$.hardBlockReasons")
                         .value(org.hamcrest.Matchers.hasItem(
@@ -631,31 +631,31 @@ void blockedWhenSecurityScanHasNoArtifactDigest() throws Exception {
     @Test
     void ciReleaseGatePassWithCompleteEvidence() throws Exception {
         seedPassEvidence();
-        String body = "{\"applicationKey\":\"ras-app\",\"pipelineRunId\":\"%s\"}".formatted(runId);
+        String body = "{\"applicationKey\":\"ras-app\",\"pipelineRunId\":\"%s\",\"externalEvaluationId\":\"gate-%s\"}".formatted(runId, UUID.randomUUID());
         mockMvc.perform(post("/api/v1/integrations/release-gates/evaluate")
                 .header(INGESTION_HEADER, INGESTION_KEY)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body))
-            .andExpect(status().isOk())
+            .andExpect(status().isCreated())
             .andExpect(jsonPath("$.decision").value("PASS"))
             .andExpect(jsonPath("$.assessmentId").isNotEmpty());
     }
 
     @Test
     void ciReleaseGateBlockWithoutEvidence() throws Exception {
-        String body = "{\"applicationKey\":\"ras-app\",\"pipelineRunId\":\"%s\"}".formatted(runId);
+        String body = "{\"applicationKey\":\"ras-app\",\"pipelineRunId\":\"%s\",\"externalEvaluationId\":\"gate-%s\"}".formatted(runId, UUID.randomUUID());
         mockMvc.perform(post("/api/v1/integrations/release-gates/evaluate")
                 .header(INGESTION_HEADER, INGESTION_KEY)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body))
-            .andExpect(status().isOk())
+            .andExpect(status().isCreated())
             .andExpect(jsonPath("$.decision").value("BLOCK"))
             .andExpect(jsonPath("$.hardBlockReasons").isArray());
     }
 
     @Test
     void ciReleaseGateInvalidKeyRejected() throws Exception {
-        String body = "{\"applicationKey\":\"ras-app\",\"pipelineRunId\":\"%s\"}".formatted(runId);
+        String body = "{\"applicationKey\":\"ras-app\",\"pipelineRunId\":\"%s\",\"externalEvaluationId\":\"gate-%s\"}".formatted(runId, UUID.randomUUID());
         mockMvc.perform(post("/api/v1/integrations/release-gates/evaluate")
                 .header(INGESTION_HEADER, "wrong-key")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -665,7 +665,7 @@ void blockedWhenSecurityScanHasNoArtifactDigest() throws Exception {
 
     @Test
     void ciReleaseGateMissingKeyRejected() throws Exception {
-        String body = "{\"applicationKey\":\"ras-app\",\"pipelineRunId\":\"%s\"}".formatted(runId);
+        String body = "{\"applicationKey\":\"ras-app\",\"pipelineRunId\":\"%s\",\"externalEvaluationId\":\"gate-%s\"}".formatted(runId, UUID.randomUUID());
 
         mockMvc.perform(post("/api/v1/integrations/release-gates/evaluate")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -676,12 +676,12 @@ void blockedWhenSecurityScanHasNoArtifactDigest() throws Exception {
     @Test
     void ciReleaseGateAudited() throws Exception {
         seedPassEvidence();
-        String body = "{\"applicationKey\":\"ras-app\",\"pipelineRunId\":\"%s\"}".formatted(runId);
+        String body = "{\"applicationKey\":\"ras-app\",\"pipelineRunId\":\"%s\",\"externalEvaluationId\":\"gate-%s\"}".formatted(runId, UUID.randomUUID());
         MvcResult result = mockMvc.perform(post("/api/v1/integrations/release-gates/evaluate")
                 .header(INGESTION_HEADER, INGESTION_KEY)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body))
-            .andExpect(status().isOk())
+            .andExpect(status().isCreated())
             .andReturn();
 
         @SuppressWarnings("unchecked")

@@ -24,4 +24,18 @@ public interface ReleaseAssessmentRepository extends JpaRepository<ReleaseAssess
     Optional<ReleaseAssessment> findTopByApplicationIdAndArtifactDigestIgnoreCase(
             @Param("applicationId") UUID applicationId,
             @Param("digest") String digest);
+
+    /**
+     * Idempotency lookup by V14 evaluation identity.
+     * Fetches the application eagerly so the response can be built after
+     * the session closes.
+     */
+    @Query("SELECT a FROM ReleaseAssessment a JOIN FETCH a.application JOIN FETCH a.pipelineRun " +
+           "WHERE a.application.id = :applicationId " +
+           "AND a.pipelineRun.id = :pipelineRunId " +
+           "AND a.externalEvaluationId = :externalEvaluationId")
+    Optional<ReleaseAssessment> findExistingByEvaluationId(
+            @Param("applicationId") UUID applicationId,
+            @Param("pipelineRunId") UUID pipelineRunId,
+            @Param("externalEvaluationId") String externalEvaluationId);
 }

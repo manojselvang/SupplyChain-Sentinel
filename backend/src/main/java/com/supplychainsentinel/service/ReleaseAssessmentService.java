@@ -3,9 +3,15 @@ package com.supplychainsentinel.service;
 import com.supplychainsentinel.dto.*;
 import com.supplychainsentinel.entity.*;
 import com.supplychainsentinel.exception.AuthException;
+import com.supplychainsentinel.exception.ConflictException;
 import com.supplychainsentinel.exception.ResourceNotFoundException;
 import com.supplychainsentinel.repository.*;
 import jakarta.persistence.criteria.Predicate;
+import org.postgresql.util.PSQLException;
+import org.postgresql.util.ServerErrorMessage;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
@@ -19,9 +25,18 @@ import java.util.*;
 /**
  * Creates and manages release assessments, approvals and audit trail.
  * All risk scoring is delegated to {@link ReleaseRiskPolicy}.
+ *
+ * <p>The CI release gate ({@link #evaluateReleaseGate}) is a non-transactional
+ * orchestrator following the V12/V13 idempotency pattern. Each unit of work
+ * runs in its own transaction on {@link ReleaseGateTransactionService}. This
+ * guarantees that a unique-index violation from a concurrent duplicate is fully
+ * rolled back before recovery, so the outer method is never left in a
+ * rollback-only state.
  */
 @Service
 public class ReleaseAssessmentService {
+
+    private static final Logger log = LoggerFactory.getLogger(ReleaseAssessmentService.class);
 
     private final ReleaseAssessmentRepository assessmentRepo;
     private final ReleaseApprovalRepository approvalRepo;
@@ -30,6 +45,7 @@ public class ReleaseAssessmentService {
     private final UserRepository userRepository;
     private final ReleaseRiskPolicy policy;
     private final AuditService auditService;
+    private final ReleaseGateTransactionService gateTxService;
 
     public ReleaseAssessmentService(
             ReleaseAssessmentRepository assessmentRepo,
@@ -38,7 +54,8 @@ public class ReleaseAssessmentService {
             PipelineRunRepository pipelineRunRepository,
             UserRepository userRepository,
             ReleaseRiskPolicy policy,
-            AuditService auditService) {
+            AuditService auditService,
+            ReleaseGateTransactionService gateTxService) {
         this.assessmentRepo = assessmentRepo;
         this.approvalRepo = approvalRepo;
         this.applicationRepository = applicationRepository;
@@ -46,9 +63,10 @@ public class ReleaseAssessmentService {
         this.userRepository = userRepository;
         this.policy = policy;
         this.auditService = auditService;
+        this.gateTxService = gateTxService;
     }
 
-    // ── Create assessment ─────────────────────────────────────
+    // ── Create assessment (manual / UI path) ──────────────────
 
     @Transactional
     public ReleaseAssessmentResponse createAssessment(CreateAssessmentRequest req, String requesterUsername) {
@@ -64,8 +82,13 @@ public class ReleaseAssessmentService {
             throw new AuthException("Pipeline run does not belong to this application", HttpStatus.BAD_REQUEST);
         }
 
-        // Run deterministic scoring
-        ReleaseRiskPolicy.AssessmentResult result = policy.evaluate(app, run);
+        // Deterministic SBOM selection (same as CI gate path); the selected
+        // entity is carried directly from the ordered query — no re-resolution
+        ReleaseGateTransactionService.SbomEvidence sbomEvidence =
+                gateTxService.collectSbomEvidence(app.getId(), run.getId(), run.getArtifactDigest());
+
+        // Run deterministic scoring with the selected SBOM
+        ReleaseRiskPolicy.AssessmentResult result = policy.evaluate(app, run, sbomEvidence.selectedDocument());
 
         ReleaseAssessment assessment = new ReleaseAssessment();
         assessment.setApplication(app);
@@ -77,9 +100,10 @@ public class ReleaseAssessmentService {
         assessment.setAssessmentStatus(result.initialStatus());
         assessment.setHardBlockReasons(result.hardBlockReasonsJson());
         assessment.setScoreBreakdown(result.scoreBreakdownJson());
-        assessment.setEvidenceSnapshot(result.evidenceSnapshotJson());
+        assessment.setEvidenceSnapshot(gateTxService.buildEvidenceSnapshot(result.evidenceSnapshotJson(), sbomEvidence));
         assessment.setRequestedBy(requesterUsername);
         assessment.setAssessedAt(Instant.now());
+        // externalEvaluationId and evidenceFingerprint remain null for manual assessments
         assessmentRepo.save(assessment);
         assessmentRepo.flush();
 
@@ -99,46 +123,73 @@ public class ReleaseAssessmentService {
 
     // ── CI release gate ───────────────────────────────────────
 
-    @Transactional
-    public CiReleaseGateResponse evaluateReleaseGate(String applicationKey, UUID pipelineRunId) {
-        InventoryApplication app = applicationRepository.findByApplicationKey(applicationKey)
-                .orElseThrow(() -> new ResourceNotFoundException("Unknown application key: " + applicationKey));
-        PipelineRun run = pipelineRunRepository.findById(pipelineRunId)
-                .orElseThrow(() -> new ResourceNotFoundException("Pipeline run not found: " + pipelineRunId));
-        if (!run.getApplication().getId().equals(app.getId())) {
-            throw new AuthException("Pipeline run does not belong to application " + applicationKey, HttpStatus.BAD_REQUEST);
+    /**
+     * Result of gate evaluation, including the HTTP semantics for the caller.
+     */
+    public record GateResult(CiReleaseGateResponse response, boolean created) {}
+
+    /**
+     * Non-transactional orchestrator for idempotent CI gate evaluation.
+     *
+     * <p>This method holds NO transaction and resolves NO entities itself:
+     * the transaction service loads the Application and PipelineRun by
+     * identifier inside each transactional method, so no detached entities
+     * cross a transaction boundary, and all evidence contributing to one
+     * fingerprint is read under a single REPEATABLE READ snapshot there.
+     *
+     * <p>Flow:
+     * <ol>
+     *   <li>Look up an existing assessment by (applicationKey, run, externalEvaluationId).
+     *   <li>If found: re-evaluate current evidence in one consistent-snapshot
+     *       transaction, compare fingerprints → 200 cached, or 409 conflict.
+     *   <li>If not found: create in its own transaction (201).
+     *   <li>On unique-index race: catch exactly uq_release_assessment_evaluation_id,
+     *       re-query, compare fingerprints → 200 or 409.
+     * </ol>
+     */
+    public GateResult evaluateReleaseGate(
+            String applicationKey, UUID pipelineRunId, String externalEvaluationId) {
+
+        // 1. Idempotency pre-check (read-only transaction, entities loaded inside)
+        Optional<ReleaseGateTransactionService.ExistingSummary> existing =
+                gateTxService.findExisting(applicationKey, pipelineRunId, externalEvaluationId);
+
+        if (existing.isPresent()) {
+            return handleExistingAssessment(existing.get(), applicationKey, pipelineRunId,
+                    externalEvaluationId, "sequential");
         }
 
-        ReleaseRiskPolicy.AssessmentResult result = policy.evaluate(app, run);
+        // 2. Create in its own transaction (flush surfaces uq violation)
+        try {
+            ReleaseGateTransactionService.CreationResult created =
+                    gateTxService.createAssessment(applicationKey, pipelineRunId,
+                            externalEvaluationId);
+            return new GateResult(created.response(), true);
 
-        // Persist assessment for CI gate (actor = CI integration)
-        ReleaseAssessment assessment = new ReleaseAssessment();
-        assessment.setApplication(app);
-        assessment.setPipelineRun(run);
-        assessment.setArtifactDigest(run.getArtifactDigest() != null ? run.getArtifactDigest() : "");
-        assessment.setRiskScore(result.riskScore());
-        assessment.setDecision(result.decision());
-        assessment.setPolicyVersion(result.policyVersion());
-        assessment.setAssessmentStatus(result.initialStatus());
-        assessment.setHardBlockReasons(result.hardBlockReasonsJson());
-        assessment.setScoreBreakdown(result.scoreBreakdownJson());
-        assessment.setEvidenceSnapshot(result.evidenceSnapshotJson());
-        assessment.setRequestedBy("CI_INTEGRATION");
-        assessment.setAssessedAt(Instant.now());
-        assessmentRepo.save(assessment);
-        assessmentRepo.flush();
+        } catch (DataIntegrityViolationException e) {
+            // 3. Race: a concurrent identical submission committed first.
+            //    Only the exact V14 idempotency index triggers recovery.
+            if (!isIdempotencyConflict(e)) {
+                log.error("DataIntegrityViolationException not from V14 idempotency index — rethrowing", e);
+                throw e;
+            }
 
-        auditService.record(null, "CI_INTEGRATION", "CI_GATE_EVALUATED",
-                "release_assessment", assessment.getId(),
-                Map.of("decision", result.decision(), "riskScore", result.riskScore(),
-                        "pipelineRunId", pipelineRunId.toString()));
+            log.warn("Concurrent duplicate for externalEvaluationId={}, recovering",
+                    externalEvaluationId);
 
-        List<String> blocks = parseStringList(result.hardBlockReasonsJson());
-        String summary = "Risk score: " + result.riskScore() + " → " + result.decision() +
-                (blocks.isEmpty() ? "" : " | Blocked: " + String.join(", ", blocks));
+            Optional<ReleaseGateTransactionService.ExistingSummary> concurrent =
+                    gateTxService.findExisting(applicationKey, pipelineRunId,
+                            externalEvaluationId);
 
-        return new CiReleaseGateResponse(
-                assessment.getId(), result.decision(), result.riskScore(), blocks, summary);
+            if (concurrent.isPresent()) {
+                return handleExistingAssessment(concurrent.get(), applicationKey, pipelineRunId,
+                        externalEvaluationId, "concurrent");
+            }
+
+            log.error("V14 idempotency violation but assessment not found after rollback for id={}",
+                    externalEvaluationId);
+            throw e;
+        }
     }
 
     // ── Read ──────────────────────────────────────────────────
@@ -227,6 +278,68 @@ public class ReleaseAssessmentService {
     }
 
     // ── Helpers ───────────────────────────────────────────────
+
+    /**
+     * Handles the branch where an assessment already exists for the given
+     * identity. Delegates to the transaction service to recompute the
+     * fingerprint inside a single REPEATABLE READ transaction, so the
+     * comparison uses the same consistent-snapshot semantics as creation.
+     * No entities are passed from the orchestrator.
+     */
+    private GateResult handleExistingAssessment(
+            ReleaseGateTransactionService.ExistingSummary existing,
+            String applicationKey,
+            UUID pipelineRunId,
+            String externalEvaluationId,
+            String recoveryType) {
+
+        // Re-evaluate current evidence in one consistent-snapshot transaction
+        ReleaseGateTransactionService.FingerprintEvaluation eval =
+                gateTxService.evaluateCurrentEvidence(applicationKey, pipelineRunId);
+        String currentFingerprint = eval.fingerprint();
+
+        if (currentFingerprint.equals(existing.evidenceFingerprint())) {
+            // Identical retry → return cached response (200)
+            log.info("Idempotent retry ({}) of gate evaluation {} for externalEvaluationId={}",
+                    recoveryType, existing.id(), externalEvaluationId);
+            auditService.record(null, "CI_INTEGRATION", "CI_GATE_REEVALUATED_NO_CHANGE",
+                    "release_assessment", existing.id(),
+                    Map.of("externalEvaluationId", externalEvaluationId,
+                            "decision", existing.decision(),
+                            "riskScore", existing.riskScore()));
+            return new GateResult(gateTxService.buildCachedResponse(existing.id()), false);
+        }
+
+        // Same ID, changed evidence → 409
+        log.warn("Evidence conflict for externalEvaluationId={}, assessmentId={}",
+                externalEvaluationId, existing.id());
+        auditService.record(null, "CI_INTEGRATION", "CI_GATE_EVALUATION_CONFLICT",
+                "release_assessment", existing.id(),
+                Map.of("externalEvaluationId", externalEvaluationId,
+                        "attemptedDecision", eval.attemptedDecision(),
+                        "existingDecision", existing.decision()));
+        throw new ConflictException(
+                "External evaluation ID '" + externalEvaluationId
+                + "' already exists with different evidence. "
+                + "Use a new externalEvaluationId to record a fresh evaluation.");
+    }
+
+    /**
+     * Reports whether the exception chain is exactly the V14 idempotency unique
+     * index violation — identified via the PostgreSQL driver's structured server
+     * error, never via message-text matching.
+     */
+    static boolean isIdempotencyConflict(DataIntegrityViolationException e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof PSQLException psql) {
+                ServerErrorMessage serverError = psql.getServerErrorMessage();
+                return serverError != null
+                        && ReleaseGateTransactionService.IDEMPOTENCY_INDEX
+                                .equals(serverError.getConstraint());
+            }
+        }
+        return false;
+    }
 
     private ReleaseAssessmentResponse toResponse(ReleaseAssessment a) {
         List<ApprovalResponse> approvals = approvalRepo.findByAssessmentId(a.getId())

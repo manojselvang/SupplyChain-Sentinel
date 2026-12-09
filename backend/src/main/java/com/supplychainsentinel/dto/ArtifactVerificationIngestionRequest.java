@@ -3,6 +3,7 @@ package com.supplychainsentinel.dto;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -15,6 +16,15 @@ public record ArtifactVerificationIngestionRequest(
         String applicationKey,
 
         UUID pipelineRunId,
+
+        /**
+         * Stable identity of this verification execution, e.g.
+         * "${run_id}-${run_attempt}-cosign". Retries of the same execution
+         * reuse it; a genuine re-verification uses a new one.
+         */
+        @NotBlank(message = "externalVerificationId is required")
+        @Size(max = 255)
+        String externalVerificationId,
 
         @NotBlank(message = "artifactReference is required")
         String artifactReference,

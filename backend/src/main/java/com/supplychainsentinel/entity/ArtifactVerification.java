@@ -33,6 +33,22 @@ public class ArtifactVerification {
     @Column(name = "artifact_digest")
     private String artifactDigest;
 
+    /**
+     * CI-supplied stable identity of this verification execution, e.g.
+     * "${run_id}-${run_attempt}-cosign". Unique together with application
+     * and pipeline run (COALESCE-mapped for run-less rows).
+     */
+    @Column(name = "external_verification_id", length = 255)
+    private String externalVerificationId;
+
+    /**
+     * SHA-256 fingerprint of the canonical verification evidence, used to
+     * distinguish an identical retry (200) from a conflicting resubmission
+     * (409). Excludes generated timestamps such as reportedAt.
+     */
+    @Column(name = "evidence_fingerprint", length = 64)
+    private String evidenceFingerprint;
+
     @Column(name = "verification_tool", nullable = false)
     private String verificationTool = "COSIGN";
 
@@ -79,6 +95,10 @@ public class ArtifactVerification {
     public void setArtifactReference(String artifactReference) { this.artifactReference = artifactReference; }
     public String getArtifactDigest() { return artifactDigest; }
     public void setArtifactDigest(String artifactDigest) { this.artifactDigest = artifactDigest; }
+    public String getExternalVerificationId() { return externalVerificationId; }
+    public void setExternalVerificationId(String externalVerificationId) { this.externalVerificationId = externalVerificationId; }
+    public String getEvidenceFingerprint() { return evidenceFingerprint; }
+    public void setEvidenceFingerprint(String evidenceFingerprint) { this.evidenceFingerprint = evidenceFingerprint; }
     public String getVerificationTool() { return verificationTool; }
     public void setVerificationTool(String verificationTool) { this.verificationTool = verificationTool; }
     public String getVerificationMode() { return verificationMode; }

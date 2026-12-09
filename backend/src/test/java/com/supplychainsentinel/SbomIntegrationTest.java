@@ -364,10 +364,10 @@ class SbomIntegrationTest {
                 .header(INGESTION_HEADER, INGESTION_KEY)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                    {"applicationKey":"%s","artifactReference":"docker.io/example/app@sha256:%s",
+                    {"applicationKey":"%s","externalVerificationId":"av-%s","artifactReference":"docker.io/example/app@sha256:%s",
                      "artifactDigest":"%s","verificationMode":"KEYLESS","verificationStatus":"VERIFIED",
                      "reportedAt":"2026-11-05T10:00:00Z"}
-                    """.formatted(APP_KEY, ARTIFACT_DIGEST, ARTIFACT_DIGEST)))
+                    """.formatted(APP_KEY, UUID.randomUUID(), ARTIFACT_DIGEST, ARTIFACT_DIGEST)))
             .andExpect(status().isBadRequest());
     }
 
@@ -377,11 +377,11 @@ class SbomIntegrationTest {
                 .header(INGESTION_HEADER, INGESTION_KEY)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                    {"applicationKey":"%s","artifactReference":"docker.io/example/app@sha256:%s",
+                    {"applicationKey":"%s","externalVerificationId":"av-%s","artifactReference":"docker.io/example/app@sha256:%s",
                      "artifactDigest":"%s","verificationMode":"KEYLESS","verificationStatus":"VERIFIED",
                      "signerIdentity":"https://github.com/actions/runner",
                      "reportedAt":"2026-11-05T10:00:00Z"}
-                    """.formatted(APP_KEY, ARTIFACT_DIGEST, ARTIFACT_DIGEST)))
+                    """.formatted(APP_KEY, UUID.randomUUID(), ARTIFACT_DIGEST, ARTIFACT_DIGEST)))
             .andExpect(status().isBadRequest());
     }
 
@@ -391,10 +391,10 @@ class SbomIntegrationTest {
                 .header(INGESTION_HEADER, INGESTION_KEY)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                    {"applicationKey":"%s","artifactReference":"docker.io/example/app@sha256:%s",
+                    {"applicationKey":"%s","externalVerificationId":"av-%s","artifactReference":"docker.io/example/app@sha256:%s",
                      "artifactDigest":"%s","verificationMode":"KEY","verificationStatus":"VERIFIED",
                      "signerIdentity":"CI Pipeline","reportedAt":"2026-11-05T10:00:00Z"}
-                    """.formatted(APP_KEY, ARTIFACT_DIGEST, ARTIFACT_DIGEST)))
+                    """.formatted(APP_KEY, UUID.randomUUID(), ARTIFACT_DIGEST, ARTIFACT_DIGEST)))
             .andExpect(status().isBadRequest());
     }
 
@@ -405,10 +405,10 @@ class SbomIntegrationTest {
                 .header(INGESTION_HEADER, INGESTION_KEY)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                    {"applicationKey":"%s","artifactReference":"docker.io/example/app:latest",
+                    {"applicationKey":"%s","externalVerificationId":"av-%s","artifactReference":"docker.io/example/app:latest",
                      "verificationMode":"KEYLESS","verificationStatus":"FAILED",
                      "reportedAt":"2026-11-05T10:00:00Z"}
-                    """.formatted(APP_KEY)))
+                    """.formatted(APP_KEY, UUID.randomUUID())))
             .andExpect(status().isBadRequest());
     }
 
@@ -420,10 +420,10 @@ class SbomIntegrationTest {
                 .header(INGESTION_HEADER, INGESTION_KEY)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                    {"applicationKey":"%s","artifactReference":"docker.io/example/app@sha256:%s",
+                    {"applicationKey":"%s","externalVerificationId":"av-%s","artifactReference":"docker.io/example/app@sha256:%s",
                      "artifactDigest":"%s","verificationMode":"KEYLESS","verificationStatus":"FAILED",
                      "reportedAt":"2026-11-05T10:00:00Z"}
-                    """.formatted(APP_KEY, ARTIFACT_DIGEST, otherDigest)))
+                    """.formatted(APP_KEY, UUID.randomUUID(), ARTIFACT_DIGEST, otherDigest)))
             .andExpect(status().isBadRequest());
     }
 
@@ -433,10 +433,10 @@ class SbomIntegrationTest {
                 .header(INGESTION_HEADER, INGESTION_KEY)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                    {"applicationKey":"%s","artifactReference":"docker.io/example/app@sha256:%s",
+                    {"applicationKey":"%s","externalVerificationId":"av-%s","artifactReference":"docker.io/example/app@sha256:%s",
                      "verificationMode":"KEYLESS","verificationStatus":"FAILED",
                      "reportedAt":"2026-11-05T10:00:00Z"}
-                    """.formatted(APP_KEY, ARTIFACT_DIGEST)))
+                    """.formatted(APP_KEY, UUID.randomUUID(), ARTIFACT_DIGEST)))
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.verificationStatus").value("FAILED"));
     }
@@ -448,10 +448,10 @@ class SbomIntegrationTest {
                 .header(INGESTION_HEADER, INGESTION_KEY)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
-                    {"applicationKey":"%s","artifactReference":"docker.io/example/app@sha256:%s",
+                    {"applicationKey":"%s","externalVerificationId":"av-%s","artifactReference":"docker.io/example/app@sha256:%s",
                      "verificationMode":"KEYLESS","verificationStatus":"FAILED",
                      "reportedAt":"2026-11-05T10:00:00Z"}
-                    """.formatted(APP_KEY, ARTIFACT_DIGEST)))
+                    """.formatted(APP_KEY, UUID.randomUUID(), ARTIFACT_DIGEST)))
             .andExpect(status().isCreated());
 
         // Second verification - VERIFIED (fix applied)
@@ -684,6 +684,7 @@ class SbomIntegrationTest {
         return """
             {
               "applicationKey": "%s",
+              "externalVerificationId": "av-%s",
               "artifactReference": "docker.io/example/app@sha256:%s",
               "artifactDigest": "%s",
               "verificationMode": "KEYLESS",
@@ -695,13 +696,14 @@ class SbomIntegrationTest {
               "reportedAt": "2026-11-05T10:01:00Z",
               "verificationEvidence": {"certIssuer": "https://token.actions.githubusercontent.com"}
             }
-            """.formatted(APP_KEY, ARTIFACT_DIGEST, ARTIFACT_DIGEST);
+            """.formatted(APP_KEY, UUID.randomUUID(), ARTIFACT_DIGEST, ARTIFACT_DIGEST);
     }
 
     private String verificationPayloadKey() {
         return """
             {
               "applicationKey": "%s",
+              "externalVerificationId": "av-%s",
               "artifactReference": "docker.io/example/app@sha256:%s",
               "artifactDigest": "%s",
               "verificationMode": "KEY",
@@ -712,6 +714,6 @@ class SbomIntegrationTest {
               "verifiedAt": "2026-11-05T10:00:00Z",
               "reportedAt": "2026-11-05T10:01:00Z"
             }
-            """.formatted(APP_KEY, ARTIFACT_DIGEST, ARTIFACT_DIGEST, ARTIFACT_DIGEST);
+            """.formatted(APP_KEY, UUID.randomUUID(), ARTIFACT_DIGEST, ARTIFACT_DIGEST, ARTIFACT_DIGEST);
     }
 }

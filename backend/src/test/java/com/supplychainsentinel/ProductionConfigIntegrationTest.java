@@ -11,7 +11,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,10 +43,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "DB_HOST=127.0.0.1",
         "DB_PORT=5433",
         "DB_NAME=supplychain_sentinel_test",
-        "DB_USERNAME=postgres",
-        "DB_PASSWORD=scs_test_local_only",
-        "DB_MIGRATOR_USERNAME=postgres",
-        "DB_MIGRATOR_PASSWORD=scs_test_local_only",
+        // DB_USERNAME and DB_PASSWORD are NOT set here — both arrive from
+        // the process environment (DB_USERNAME / DB_PASSWORD env vars),
+        // the same mechanism used by every other integration test.
         "JWT_SECRET=production-safe-jwt-secret-at-least-32-bytes-long-for-testing",
         "CI_INGESTION_API_KEY=production-safe-ingestion-api-key-at-least-32-bytes",
         "APP_CORS_ALLOWED_ORIGINS=https://sentinel.example.com",
@@ -58,6 +59,44 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @Transactional
 class ProductionConfigIntegrationTest {
+
+    /**
+     * Routes Flyway credentials from the SAME process environment variables
+     * (DB_USERNAME / DB_PASSWORD) that every other integration test uses.
+     *
+     * <p>The prod profile defines a separate migrator identity
+     * (spring.flyway.user: ${DB_MIGRATOR_USERNAME}) with no default. In the
+     * test environment there is no migrator user, so these DynamicPropertySource
+     * entries override the prod-profile Flyway Spring properties to use the
+     * same env-var-driven credentials as the application datasource.
+     *
+     * <p>DynamicPropertySource suppliers evaluate lazily and reliably
+     * (unlike @TestPropertySource inlined placeholders, which Flyway's
+     * SimpleDriverDataSource binding may consume as unresolved literals).
+     *
+     * <p>Fails clearly when credentials are missing: a null or blank
+     * DB_USERNAME or DB_PASSWORD throws IllegalStateException with the
+     * variable name and the test class, so the failure is explicit at
+     * context-load time rather than a silent empty-password connection
+     * attempt.
+     */
+    @DynamicPropertySource
+    static void flywayCredentials(DynamicPropertyRegistry registry) {
+        String username = System.getenv("DB_USERNAME");
+        String password = System.getenv("DB_PASSWORD");
+        if (username == null || username.isBlank()) {
+            throw new IllegalStateException(
+                    "DB_USERNAME environment variable is required for "
+                    + "ProductionConfigIntegrationTest (same as all integration tests)");
+        }
+        if (password == null || password.isBlank()) {
+            throw new IllegalStateException(
+                    "DB_PASSWORD environment variable is required for "
+                    + "ProductionConfigIntegrationTest (same as all integration tests)");
+        }
+        registry.add("spring.flyway.user", () -> username);
+        registry.add("spring.flyway.password", () -> password);
+    }
 
     @Autowired MockMvc mockMvc;
     @Autowired UserRepository userRepository;

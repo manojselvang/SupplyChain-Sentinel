@@ -205,6 +205,7 @@ class ArtifactVerificationDigestValidationIntegrationTest {
         return """
             {
               "applicationKey": "%s",
+              "externalVerificationId": "av-%s",
               %s
               "artifactReference": "docker.io/example/app@sha256:%s",
               %s
@@ -216,7 +217,7 @@ class ArtifactVerificationDigestValidationIntegrationTest {
               "verifiedAt": "2026-11-05T10:00:00Z",
               "reportedAt": "2026-11-05T10:01:00Z"
             }
-            """.formatted(APP_KEY, runJson, digestInReference, digestJson, mode, status, keyJson)
+            """.formatted(APP_KEY, UUID.randomUUID(), runJson, digestInReference, digestJson, mode, status, keyJson)
                 .replace(",\n              \n", "\n");
     }
 

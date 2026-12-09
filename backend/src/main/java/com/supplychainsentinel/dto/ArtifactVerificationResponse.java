@@ -11,6 +11,7 @@ public record ArtifactVerificationResponse(
         UUID applicationId,
         String applicationName,
         UUID pipelineRunId,
+        String externalVerificationId,
         String artifactReference,
         String artifactDigest,
         String verificationTool,

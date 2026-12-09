@@ -4,10 +4,15 @@ import com.supplychainsentinel.dto.ArtifactVerificationIngestionRequest;
 import com.supplychainsentinel.dto.ArtifactVerificationResponse;
 import com.supplychainsentinel.entity.*;
 import com.supplychainsentinel.exception.AuthException;
+import com.supplychainsentinel.exception.ConflictException;
 import com.supplychainsentinel.exception.ResourceNotFoundException;
-import com.supplychainsentinel.mapper.ArtifactVerificationMapper;
-import com.supplychainsentinel.repository.*;
+import com.supplychainsentinel.repository.ArtifactVerificationRepository;
 import jakarta.persistence.criteria.Predicate;
+import org.postgresql.util.PSQLException;
+import org.postgresql.util.ServerErrorMessage;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
@@ -15,51 +20,73 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
- * CI-reported Cosign artifact verification ingestion and read logic.
+ * Orchestrates CI-reported Cosign verification ingestion with idempotency,
+ * following the V12 security-scan pattern.
  *
- * <p>The backend stores verification results reported by CI pipelines —
- * it does not independently verify cryptographic signatures.  All
- * verification records are labelled as CI-reported.</p>
+ * <p>This class deliberately runs ingestVerification WITHOUT a transaction.
+ * Each unit of work (lookup, creation, cached-response build) runs in its
+ * own transaction on {@link ArtifactVerificationTransactionService}, invoked
+ * through the Spring proxy. A unique constraint violation inside
+ * createVerification's transaction rolls back only that transaction; this
+ * orchestrator then re-queries and answers 200 (identical evidence) or 409
+ * (conflicting evidence).
+ *
+ * <p>Idempotency rules:
+ * <ul>
+ *   <li>New externalVerificationId → 201, new record</li>
+ *   <li>Same ID + identical evidence fingerprint → 200 with the original record</li>
+ *   <li>Same ID + different evidence → 409 Conflict</li>
+ *   <li>Re-verification (new ID, e.g. after FAILED) → new record</li>
+ *   <li>Concurrent identical submissions → one record, 201 + 200</li>
+ *   <li>Concurrent conflicting submissions → one record, 201 + 409</li>
+ * </ul>
+ *
+ * <p>The backend stores CI-reported verification results — it does not
+ * independently verify cryptographic signatures.
  */
 @Service
 public class ArtifactVerificationService {
 
-    private final ArtifactVerificationRepository verificationRepository;
-    private final ApplicationRepository applicationRepository;
-    private final PipelineRunRepository pipelineRunRepository;
+    private static final Logger log = LoggerFactory.getLogger(ArtifactVerificationService.class);
 
-    public ArtifactVerificationService(
-            ArtifactVerificationRepository verificationRepository,
-            ApplicationRepository applicationRepository,
-            PipelineRunRepository pipelineRunRepository
-    ) {
-        this.verificationRepository = verificationRepository;
-        this.applicationRepository = applicationRepository;
-        this.pipelineRunRepository = pipelineRunRepository;
+    /**
+     * PostgreSQL name of the V13 idempotency unique index
+     * (V13__artifact_verification_idempotency.sql).
+     */
+    static final String IDEMPOTENCY_CONSTRAINT = "uq_artifact_verification_external_id";
+
+    private final ArtifactVerificationTransactionService transactionService;
+
+    public ArtifactVerificationService(ArtifactVerificationTransactionService transactionService) {
+        this.transactionService = transactionService;
     }
+
+    /**
+     * Result of verification ingestion, including whether the record was
+     * newly created (201) or cached (200).
+     */
+    public record IngestionResult(ArtifactVerificationResponse response, boolean created) {}
 
     // ── Ingestion ─────────────────────────────────────────────
 
-    @Transactional
-    public ArtifactVerificationResponse ingestVerification(
-            ArtifactVerificationIngestionRequest request) {
-
-        // Resolve application
-        InventoryApplication app = applicationRepository
+    public IngestionResult ingestVerification(ArtifactVerificationIngestionRequest request) {
+        // 1. Resolve application
+        InventoryApplication app = transactionService.getApplicationRepository()
                 .findByApplicationKey(request.applicationKey())
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Unknown application key: " + request.applicationKey()));
 
-        // Resolve pipeline run
+        // 2. Resolve pipeline run (optional) and enforce application ownership
         PipelineRun pipelineRun = null;
         if (request.pipelineRunId() != null) {
-            pipelineRun = pipelineRunRepository.findById(request.pipelineRunId())
+            pipelineRun = transactionService.getPipelineRunRepository()
+                    .findById(request.pipelineRunId())
                     .orElseThrow(() -> new AuthException(
                             "Unknown pipeline run ID: " + request.pipelineRunId(),
                             HttpStatus.BAD_REQUEST));
@@ -70,35 +97,22 @@ public class ArtifactVerificationService {
             }
         }
 
-        // Validate immutable artifact reference contains a well-formed SHA-256 digest
+        // 3. Digest validation (hardened): the reference digest is authoritative
         String ref = request.artifactReference();
         if (!ref.contains("@sha256:")) {
             throw new IllegalArgumentException(
                     "Artifact reference must be pinned by SHA-256 digest (e.g. registry/app@sha256:...)");
         }
-
-        // The digest embedded in the reference is authoritative and must be a
-        // well-formed SHA-256 value: exactly 64 hex characters at the end of the
-        // reference. A null extraction result is never accepted silently.
-        String refDigest = extractDigestFromReference(ref);
+        String refDigest = ArtifactVerificationTransactionService.extractDigestFromReference(ref);
         if (refDigest == null) {
             throw new IllegalArgumentException(
                     "artifactReference must end with '@sha256:' followed by exactly 64 hex characters, got: " + ref);
         }
-
-        // Resolve the digest to persist. The reference digest is authoritative:
-        // an omitted artifactDigest is populated from the reference; a supplied
-        // one must match exactly (case-insensitive).
         if (request.artifactDigest() != null
                 && !request.artifactDigest().equalsIgnoreCase(refDigest)) {
             throw new IllegalArgumentException(
                     "artifactDigest does not match the digest in artifactReference");
         }
-        String digestToPersist = refDigest;
-
-        // If the pipeline run has an artifact digest, it must match the reference
-        // digest. This check is NOT skipped when the caller omits artifactDigest,
-        // because the reference digest is always present at this point.
         if (pipelineRun != null && pipelineRun.getArtifactDigest() != null
                 && !pipelineRun.getArtifactDigest().isBlank()
                 && !pipelineRun.getArtifactDigest().equalsIgnoreCase(refDigest)) {
@@ -106,7 +120,7 @@ public class ArtifactVerificationService {
                     "artifactDigest does not match the pipeline run's artifact digest");
         }
 
-        // VERIFIED requires signer metadata
+        // 4. VERIFIED requires signer metadata
         if ("VERIFIED".equals(request.verificationStatus())) {
             if (request.signerIdentity() == null || request.signerIdentity().isBlank()) {
                 throw new IllegalArgumentException(
@@ -126,33 +140,86 @@ public class ArtifactVerificationService {
             }
         }
 
-        // Create verification record
-        ArtifactVerification av = new ArtifactVerification();
-        av.setApplication(app);
-        av.setPipelineRun(pipelineRun);
-        av.setArtifactReference(ref);
-        av.setArtifactDigest(digestToPersist);
-        av.setVerificationTool("COSIGN");
-        av.setVerificationMode(request.verificationMode());
-        av.setVerificationStatus(request.verificationStatus());
-        av.setSignerIdentity(request.signerIdentity());
-        av.setOidcIssuer(request.oidcIssuer());
-        av.setPublicKeyFingerprint(request.publicKeyFingerprint());
-        av.setCosignVersion(request.cosignVersion());
-        av.setVerifiedAt(request.verifiedAt());
-        av.setReportedAt(request.reportedAt() != null ? request.reportedAt() : Instant.now());
+        // 5. Idempotency: fingerprint + lookup by external verification ID
+        String fingerprint = transactionService.computeFingerprint(request, refDigest);
 
-        if (request.verificationEvidence() != null) {
-            // Store as string, excluding any private key material
-            String evidence = request.verificationEvidence().toString();
-            if (evidence.length() > 10000) evidence = evidence.substring(0, 10000);
-            av.setVerificationEvidence(evidence);
+        UUID runId = pipelineRun != null ? pipelineRun.getId() : null;
+        Optional<ArtifactVerification> existing = transactionService.findExistingVerification(
+                app.getId(), runId, request.externalVerificationId());
+
+        if (existing.isPresent()) {
+            ArtifactVerification av = existing.get();
+
+            if (fingerprint.equals(av.getEvidenceFingerprint())) {
+                // Identical retry → 200 with the original record
+                log.info("Idempotent repeat of verification {} for app {} externalId {}",
+                        av.getId(), app.getName(), request.externalVerificationId());
+                return new IngestionResult(
+                        transactionService.buildCachedResponse(av.getId()), false);
+            }
+
+            // Same ID, different evidence → 409
+            log.warn("Conflict: externalVerificationId {} reused with different evidence for app {}",
+                    request.externalVerificationId(), app.getName());
+            throw new ConflictException(
+                    "External verification ID '" + request.externalVerificationId()
+                    + "' already exists with different verification evidence. "
+                    + "Provide a new externalVerificationId for a re-verification.");
         }
 
-        verificationRepository.save(av);
-        verificationRepository.flush();
+        // 6. Create the record in its own transaction
+        try {
+            ArtifactVerificationResponse response = transactionService.createVerification(
+                    request, app, pipelineRun, refDigest, fingerprint);
+            return new IngestionResult(response, true);
+        } catch (DataIntegrityViolationException e) {
+            // 7. A concurrent request committed this idempotency key first.
+            //    Recovery runs ONLY when the violation is exactly the V13
+            //    unique index, identified through the PostgreSQL driver's
+            //    structured server error; every other violation is rethrown.
+            if (!isIdempotencyConflict(e)) {
+                log.error("DataIntegrityViolationException not caused by the verification idempotency constraint - rethrowing", e);
+                throw e;
+            }
 
-        return ArtifactVerificationMapper.toDto(av);
+            log.warn("Concurrent duplicate detected for externalVerificationId {}, returning existing",
+                    request.externalVerificationId());
+
+            Optional<ArtifactVerification> concurrent = transactionService.findExistingVerification(
+                    app.getId(), runId, request.externalVerificationId());
+
+            if (concurrent.isPresent()) {
+                if (fingerprint.equals(concurrent.get().getEvidenceFingerprint())) {
+                    // Identical evidence - return the winner's record (200)
+                    return new IngestionResult(
+                            transactionService.buildCachedResponse(concurrent.get().getId()), false);
+                }
+
+                // Different evidence - the winner's record stands
+                throw new ConflictException(
+                        "Concurrent request created verification with different evidence. "
+                        + "Your request was rejected to prevent data inconsistency.");
+            }
+
+            log.error("Idempotency constraint violation but verification not found after rollback", e);
+            throw e;
+        }
+    }
+
+    /**
+     * Reports whether the exception chain is a violation of exactly the V13
+     * artifact-verification idempotency unique index, identified via the
+     * PostgreSQL driver's structured server error - never message text.
+     */
+    static boolean isIdempotencyConflict(DataIntegrityViolationException e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof PSQLException psql) {
+                ServerErrorMessage serverError = psql.getServerErrorMessage();
+                return serverError != null
+                        && IDEMPOTENCY_CONSTRAINT.equals(serverError.getConstraint());
+            }
+        }
+        return false;
     }
 
     // ── Read: list ────────────────────────────────────────────
@@ -175,7 +242,8 @@ public class ArtifactVerificationService {
             return cb.and(predicates.toArray(new Predicate[0]));
         };
 
-        return verificationRepository.findAll(spec, pageable).map(ArtifactVerificationMapper::toDto);
+        return verificationRepository().findAll(spec, pageable)
+                .map(com.supplychainsentinel.mapper.ArtifactVerificationMapper::toDto);
     }
 
     // ── Read: application verifications ─────────────────────────
@@ -185,24 +253,12 @@ public class ArtifactVerificationService {
             UUID applicationId, Pageable pageable) {
         Specification<ArtifactVerification> spec = (root, query, cb) ->
                 cb.equal(root.get("application").get("id"), applicationId);
-        return verificationRepository.findAll(spec, pageable).map(ArtifactVerificationMapper::toDto);
+        return verificationRepository().findAll(spec, pageable)
+                .map(com.supplychainsentinel.mapper.ArtifactVerificationMapper::toDto);
     }
 
-    // ── Helpers ───────────────────────────────────────────────
-
-    /**
-     * Digest pinned by an artifact reference must appear as
-     * '@sha256:' followed by exactly 64 hex characters at the very end of
-     * the reference. Short, oversized, non-hex, or trailing-character
-     * forms are rejected (returns null).
-     */
-    private static final java.util.regex.Pattern DIGEST_IN_REFERENCE =
-            java.util.regex.Pattern.compile("@sha256:([0-9a-fA-F]{64})$");
-
-    private static String extractDigestFromReference(String ref) {
-        java.util.regex.Matcher m = DIGEST_IN_REFERENCE.matcher(ref);
-        return m.find()
-                ? m.group(1).toLowerCase(java.util.Locale.ROOT)
-                : null;
+    // Accessed through the transaction service to avoid constructor cycles
+    private ArtifactVerificationRepository verificationRepository() {
+        return transactionService.getVerificationRepository();
     }
 }

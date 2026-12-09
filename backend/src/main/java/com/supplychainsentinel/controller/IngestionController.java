@@ -81,8 +81,10 @@ public class IngestionController {
     public ResponseEntity<ArtifactVerificationResponse> ingestVerification(
             @Valid @RequestBody ArtifactVerificationIngestionRequest request
     ) {
-        ArtifactVerificationResponse result = artifactVerificationService.ingestVerification(request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(result);
+        ArtifactVerificationService.IngestionResult result =
+                artifactVerificationService.ingestVerification(request);
+        return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
+                .body(result.response());
     }
 
     @PostMapping("/release-gates/evaluate")
@@ -90,9 +92,12 @@ public class IngestionController {
     public ResponseEntity<CiReleaseGateResponse> evaluateReleaseGate(
             @Valid @RequestBody CiReleaseGateRequest request
     ) {
-        CiReleaseGateResponse result = releaseAssessmentService.evaluateReleaseGate(
-                request.applicationKey(), java.util.UUID.fromString(request.pipelineRunId()));
-        return ResponseEntity.ok(result);
+        ReleaseAssessmentService.GateResult result = releaseAssessmentService.evaluateReleaseGate(
+                request.applicationKey(),
+                java.util.UUID.fromString(request.pipelineRunId()),
+                request.externalEvaluationId());
+        return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
+                .body(result.response());
     }
 
     @PostMapping("/deployments")

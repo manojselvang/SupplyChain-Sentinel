@@ -13,6 +13,7 @@ public final class ArtifactVerificationMapper {
                 av.getApplication().getId(),
                 av.getApplication().getName(),
                 av.getPipelineRun() != null ? av.getPipelineRun().getId() : null,
+                av.getExternalVerificationId(),
                 av.getArtifactReference(),
                 av.getArtifactDigest(),
                 av.getVerificationTool(),
