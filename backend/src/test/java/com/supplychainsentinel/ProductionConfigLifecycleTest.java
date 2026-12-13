@@ -172,12 +172,12 @@ class ProductionConfigLifecycleTest {
 
     @Test
     void shortJwtSecretPreventsStartup() {
-        assertStartupFails("JWT_SECRET", "JWT_SECRET=short");
+        assertStartupFails("JWT_SECRET", "JWT_SECRET=short"); // gitleaks:allow - synthetic value used to test minimum-length enforcement
     }
 
     @Test
     void missingIngestionKeyPreventsStartup() {
-        assertStartupFails("CI_INGESTION_API_KEY", "CI_INGESTION_API_KEY=");
+        assertStartupFails("CI_INGESTION_API_KEY", "CI_INGESTION_API_KEY="); // gitleaks:allow - empty value used to test missing-key enforcement
     }
 
     @Test
@@ -236,7 +236,7 @@ class ProductionConfigLifecycleTest {
     @Test
     void errorMessagesDoNotExposeSecretValues() {
         String secretDbPassword = "my-super-secret-password-value-XYZ";
-        String secretIngestionKey = "my-secret-ingestion-api-key-ABC123";
+        String secretIngestionKey = "test-only-not-a-real-key-00000000";
 
         var app = buildApp(
                 "DB_PASSWORD=" + secretDbPassword,

@@ -1,4 +1,4 @@
-import { useState, useEffect, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import Modal from '../components/Modal'
 import {
   CRITICALITY_LEVELS,
@@ -19,60 +19,29 @@ interface ApplicationFormModalProps {
   app?: Application | null  // null/undefined = create mode
 }
 
+// ApplicationFormModal is always mounted with a unique `key` by its parent
+// (Applications.tsx uses key="edit-<id>" or key="create") so this component
+// re-mounts fresh on every open. Lazy initial-state functions run once on
+// mount and never again, eliminating the need for a prop-sync effect.
 export default function ApplicationFormModal({ open, onClose, onSaved, app }: ApplicationFormModalProps) {
   const isEdit = !!app
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // Form state
-  const [applicationKey, setApplicationKey] = useState('')
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
-  const [businessUnit, setBusinessUnit] = useState('')
-  const [businessOwner, setBusinessOwner] = useState('')
-  const [technicalOwner, setTechnicalOwner] = useState('')
-  const [criticality, setCriticality] = useState('MEDIUM')
-  const [lifecycleStatus, setLifecycleStatus] = useState('ACTIVE')
-  const [dataClassification, setDataClassification] = useState('INTERNAL')
-  const [repositoryUrl, setRepositoryUrl] = useState('')
-  const [primaryLanguage, setPrimaryLanguage] = useState('')
-  const [hostingEnvironment, setHostingEnvironment] = useState('ON_PREMISES')
-  const [internetFacing, setInternetFacing] = useState(false)
-
-  // Pre-populate when editing
-  useEffect(() => {
-    if (app) {
-      setApplicationKey(app.applicationKey)
-      setName(app.name)
-      setDescription(app.description ?? '')
-      setBusinessUnit(app.businessUnit ?? '')
-      setBusinessOwner(app.businessOwner ?? '')
-      setTechnicalOwner(app.technicalOwner ?? '')
-      setCriticality(app.criticality)
-      setLifecycleStatus(app.lifecycleStatus)
-      setDataClassification(app.dataClassification)
-      setRepositoryUrl(app.repositoryUrl ?? '')
-      setPrimaryLanguage(app.primaryLanguage ?? '')
-      setHostingEnvironment(app.hostingEnvironment)
-      setInternetFacing(app.internetFacing)
-    } else {
-      // Reset for create mode
-      setApplicationKey('')
-      setName('')
-      setDescription('')
-      setBusinessUnit('')
-      setBusinessOwner('')
-      setTechnicalOwner('')
-      setCriticality('MEDIUM')
-      setLifecycleStatus('ACTIVE')
-      setDataClassification('INTERNAL')
-      setRepositoryUrl('')
-      setPrimaryLanguage('')
-      setHostingEnvironment('ON_PREMISES')
-      setInternetFacing(false)
-    }
-    setError(null)
-  }, [app, open])
+  // Form state — initialised lazily from props at mount time.
+  const [applicationKey, setApplicationKey] = useState(() => app?.applicationKey ?? '')
+  const [name, setName] = useState(() => app?.name ?? '')
+  const [description, setDescription] = useState(() => app?.description ?? '')
+  const [businessUnit, setBusinessUnit] = useState(() => app?.businessUnit ?? '')
+  const [businessOwner, setBusinessOwner] = useState(() => app?.businessOwner ?? '')
+  const [technicalOwner, setTechnicalOwner] = useState(() => app?.technicalOwner ?? '')
+  const [criticality, setCriticality] = useState(() => app?.criticality ?? 'MEDIUM')
+  const [lifecycleStatus, setLifecycleStatus] = useState(() => app?.lifecycleStatus ?? 'ACTIVE')
+  const [dataClassification, setDataClassification] = useState(() => app?.dataClassification ?? 'INTERNAL')
+  const [repositoryUrl, setRepositoryUrl] = useState(() => app?.repositoryUrl ?? '')
+  const [primaryLanguage, setPrimaryLanguage] = useState(() => app?.primaryLanguage ?? '')
+  const [hostingEnvironment, setHostingEnvironment] = useState(() => app?.hostingEnvironment ?? 'ON_PREMISES')
+  const [internetFacing, setInternetFacing] = useState(() => app?.internetFacing ?? false)
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()

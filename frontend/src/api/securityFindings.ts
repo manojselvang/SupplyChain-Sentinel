@@ -13,8 +13,8 @@ export interface ListFindingsParams {
   sort?: string
 }
 
-export async function listSecurityFindings(params: ListFindingsParams): Promise<Page<SecurityFinding>> {
-  const response = await apiClient.get<Page<SecurityFinding>>('/security-findings', { params })
+export async function listSecurityFindings(params: ListFindingsParams, signal?: AbortSignal): Promise<Page<SecurityFinding>> {
+  const response = await apiClient.get<Page<SecurityFinding>>('/security-findings', { params, signal })
   return response.data
 }
 
@@ -32,10 +32,11 @@ export async function getApplicationSecurityFindings(
   applicationId: string,
   page = 0,
   size = 10,
+  signal?: AbortSignal,
 ): Promise<Page<SecurityFinding>> {
   const response = await apiClient.get<Page<SecurityFinding>>(
     `/applications/${applicationId}/security-findings`,
-    { params: { page, size, sort: 'lastSeen,desc' } },
+    { params: { page, size, sort: 'lastSeen,desc' }, signal },
   )
   return response.data
 }

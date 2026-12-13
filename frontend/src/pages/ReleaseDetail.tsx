@@ -3,7 +3,8 @@ import { useParams, useNavigate } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
 import { getAssessment, submitApproval } from '../api/releaseAssessments'
 import { extractApiError } from '../api/client'
-import { useAuth } from '../context/AuthContext'
+import { useAuth } from '../context/useAuth'
+import { useRequest } from '../hooks/useRequest'
 import type { ReleaseAssessment } from '../types'
 
 function DecisionBadge({ v }: { v: string }) {
@@ -28,15 +29,27 @@ export default function ReleaseDetail() {
   const [approving, setApproving] = useState(false)
   const [approvalError, setApprovalError] = useState<string | null>(null)
 
-  const fetchData = useCallback(async () => {
-    if (!id) return
-    setLoading(true); setError(null)
-    try { setAssessment(await getAssessment(id)) }
-    catch (err) { setError(extractApiError(err as Parameters<typeof extractApiError>[0]).message) }
-    finally { setLoading(false) }
-  }, [id])
+  const fetchData = useCallback((signal: AbortSignal) => id ? getAssessment(id, signal) : Promise.reject(new Error('No ID')), [id])
 
-  useEffect(() => { fetchData() }, [fetchData])
+  const { run } = useRequest()
+
+  useEffect(() => {
+    if (!id) return
+    run(
+      signal => fetchData(signal),
+      result  => { setLoading(false); setError(null); setAssessment(result) },
+      err     => { setLoading(false); setError(extractApiError(err as Parameters<typeof extractApiError>[0]).message) },
+    )
+  }, [run, fetchData, id])
+
+  const refresh = () => {
+    setLoading(true)
+    run(
+      signal => fetchData(signal),
+      result  => { setLoading(false); setAssessment(result) },
+      err     => { setLoading(false); setError(extractApiError(err as Parameters<typeof extractApiError>[0]).message) },
+    )
+  }
 
   const handleApproval = async () => {
     if (!id) return
@@ -44,7 +57,7 @@ export default function ReleaseDetail() {
     try {
       await submitApproval(id, approvalDecision, justification || undefined)
       setApprovalDialogOpen(false)
-      fetchData()
+      refresh()
     } catch (err) {
       setApprovalError(extractApiError(err as Parameters<typeof extractApiError>[0]).message)
       setApproving(false)

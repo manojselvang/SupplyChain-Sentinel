@@ -10,7 +10,8 @@ import { getApplicationSboms } from '../api/sboms'
 import { getApplicationArtifactVerifications } from '../api/artifactVerifications'
 import { getApplicationDeployments } from '../api/deployments'
 import { extractApiError } from '../api/client'
-import { useAuth } from '../context/AuthContext'
+import { useAuth } from '../context/useAuth'
+import { useRequest } from '../hooks/useRequest'
 import type { Application, PipelineRun, SecurityFinding, SbomDocument, ArtifactVerification, DeploymentRecord, Page } from '../types'
 
 // ── Detail field component ─────────────────────────────────
@@ -54,98 +55,79 @@ export default function ApplicationDetail() {
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
-  // Pipeline history state
+  // Pipeline history state — starts loading; spinner shows on initial render
   const [pipelineRuns, setPipelineRuns] = useState<Page<PipelineRun> | null>(null)
-  const [pipelineLoading, setPipelineLoading] = useState(false)
+  const [pipelineLoading, setPipelineLoading] = useState(true)
 
-  // Security findings state
+  // Security findings state — starts loading
   const [findings, setFindings] = useState<Page<SecurityFinding> | null>(null)
-  const [findingsLoading, setFindingsLoading] = useState(false)
+  const [findingsLoading, setFindingsLoading] = useState(true)
 
-  // SBOM history state
+  // SBOM history state — starts loading
   const [sboms, setSboms] = useState<Page<SbomDocument> | null>(null)
-  const [sbomsLoading, setSbomsLoading] = useState(false)
+  const [sbomsLoading, setSbomsLoading] = useState(true)
 
-  // Artifact verification state
+  // Artifact verification state — starts loading
   const [verifications, setVerifications] = useState<Page<ArtifactVerification> | null>(null)
-  const [verificationsLoading, setVerificationsLoading] = useState(false)
+  const [verificationsLoading, setVerificationsLoading] = useState(true)
 
-  // Deployment state
+  // Deployment state — starts loading
   const [deployments, setDeployments] = useState<Page<DeploymentRecord> | null>(null)
-  const [deploymentsLoading, setDeploymentsLoading] = useState(false)
+  const [deploymentsLoading, setDeploymentsLoading] = useState(true)
 
-  const fetchApp = useCallback(async () => {
-    if (!id) return
-    setLoading(true)
-    setError(null)
-    try {
-      const result = await getApplication(id)
-      setApp(result)
-    } catch (err) {
-      setError(extractApiError(err as Parameters<typeof extractApiError>[0]).message)
-    } finally {
-      setLoading(false)
-    }
-  }, [id])
+  const fetchApp = useCallback((signal: AbortSignal) => id ? getApplication(id, signal) : Promise.reject(new Error('No ID')), [id])
+  const fetchPipelineRuns = useCallback((signal: AbortSignal) => id ? getApplicationPipelineRuns(id, 0, 10, signal) : Promise.reject(new Error('No ID')), [id])
+  const fetchFindings = useCallback((signal: AbortSignal) => id ? getApplicationSecurityFindings(id, 0, 10, signal) : Promise.reject(new Error('No ID')), [id])
+  const fetchSboms = useCallback((signal: AbortSignal) => id ? getApplicationSboms(id, 0, 5, signal) : Promise.reject(new Error('No ID')), [id])
+  const fetchVerifications = useCallback((signal: AbortSignal) => id ? getApplicationArtifactVerifications(id, 0, 5, signal) : Promise.reject(new Error('No ID')), [id])
+  const fetchDeployments = useCallback((signal: AbortSignal) => id ? getApplicationDeployments(id, 0, 5, signal) : Promise.reject(new Error('No ID')), [id])
 
-  const fetchPipelineRuns = useCallback(async () => {
-    if (!id) return
-    setPipelineLoading(true)
-    try {
-      const result = await getApplicationPipelineRuns(id, 0, 10)
-      setPipelineRuns(result)
-    } catch {
-      // Silently fail — pipeline history is supplementary
-    } finally {
-      setPipelineLoading(false)
-    }
-  }, [id])
+  // Each section gets its own useRequest so their loading/data/error states
+  // are independent and each request can be cancelled individually.
+  const { run: runApp }           = useRequest()
+  const { run: runPipelines }     = useRequest()
+  const { run: runFindings }      = useRequest()
+  const { run: runSboms }         = useRequest()
+  const { run: runVerifications } = useRequest()
+  const { run: runDeployments }   = useRequest()
 
-  const fetchFindings = useCallback(async () => {
-    if (!id) return
-    setFindingsLoading(true)
-    try {
-      const result = await getApplicationSecurityFindings(id, 0, 10)
-      setFindings(result)
-    } catch {
-      // Silently fail — findings are supplementary
-    } finally {
-      setFindingsLoading(false)
-    }
-  }, [id])
-
-  const fetchSboms = useCallback(async () => {
-    if (!id) return
-    setSbomsLoading(true)
-    try { setSboms(await getApplicationSboms(id, 0, 5)) }
-    catch { }
-    finally { setSbomsLoading(false) }
-  }, [id])
-
-  const fetchVerifications = useCallback(async () => {
-    if (!id) return
-    setVerificationsLoading(true)
-    try { setVerifications(await getApplicationArtifactVerifications(id, 0, 5)) }
-    catch { }
-    finally { setVerificationsLoading(false) }
-  }, [id])
-
-  const fetchDeployments = useCallback(async () => {
-    if (!id) return
-    setDeploymentsLoading(true)
-    try { setDeployments(await getApplicationDeployments(id, 0, 5)) }
-    catch { }
-    finally { setDeploymentsLoading(false) }
-  }, [id])
-
+  // All six requests fire in parallel. Because each has its own useRequest
+  // instance, changing the id aborts all six previous requests simultaneously.
   useEffect(() => {
-    fetchApp()
-    fetchPipelineRuns()
-    fetchFindings()
-    fetchSboms()
-    fetchVerifications()
-    fetchDeployments()
-  }, [fetchApp, fetchPipelineRuns, fetchFindings, fetchSboms, fetchVerifications, fetchDeployments])
+    if (!id) return
+
+    runApp(
+      signal => fetchApp(signal),
+      result  => { setLoading(false); setError(null); setApp(result) },
+      err     => { setLoading(false); setError(extractApiError(err as Parameters<typeof extractApiError>[0]).message) },
+    )
+    runPipelines(
+      signal => fetchPipelineRuns(signal),
+      result  => { setPipelineLoading(false); setPipelineRuns(result) },
+      ()      => { setPipelineLoading(false); setPipelineRuns(null) },
+    )
+    runFindings(
+      signal => fetchFindings(signal),
+      result  => { setFindingsLoading(false); setFindings(result) },
+      ()      => { setFindingsLoading(false); setFindings(null) },
+    )
+    runSboms(
+      signal => fetchSboms(signal),
+      result  => { setSbomsLoading(false); setSboms(result) },
+      ()      => { setSbomsLoading(false); setSboms(null) },
+    )
+    runVerifications(
+      signal => fetchVerifications(signal),
+      result  => { setVerificationsLoading(false); setVerifications(result) },
+      ()      => { setVerificationsLoading(false); setVerifications(null) },
+    )
+    runDeployments(
+      signal => fetchDeployments(signal),
+      result  => { setDeploymentsLoading(false); setDeployments(result) },
+      ()      => { setDeploymentsLoading(false); setDeployments(null) },
+    )
+  }, [runApp, runPipelines, runFindings, runSboms, runVerifications, runDeployments,
+      fetchApp, fetchPipelineRuns, fetchFindings, fetchSboms, fetchVerifications, fetchDeployments, id])
 
   const handleDelete = async () => {
     if (!app) return
@@ -509,7 +491,12 @@ export default function ApplicationDetail() {
       <ApplicationFormModal
         open={formOpen}
         onClose={() => setFormOpen(false)}
-        onSaved={() => { fetchApp(); fetchPipelineRuns(); fetchFindings() }}
+        onSaved={() => {
+          setLoading(true)
+          runApp(signal => fetchApp(signal), result => { setLoading(false); setApp(result) }, err => { setLoading(false); setError(extractApiError(err as Parameters<typeof extractApiError>[0]).message) })
+          runPipelines(signal => fetchPipelineRuns(signal), result => { setPipelineLoading(false); setPipelineRuns(result) }, () => { setPipelineLoading(false) })
+          runFindings(signal => fetchFindings(signal), result => { setFindingsLoading(false); setFindings(result) }, () => { setFindingsLoading(false) })
+        }}
         app={app}
       />
 

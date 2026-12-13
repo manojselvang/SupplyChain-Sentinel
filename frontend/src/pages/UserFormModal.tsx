@@ -1,5 +1,5 @@
 
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import Modal from '../components/Modal'
 import { extractApiError } from '../api/client'
 import { createUser, updateUser } from '../api/users'
@@ -20,6 +20,9 @@ const ROLES: Role[] = [
   'AUDITOR',
 ]
 
+// UserFormModal is mounted with a unique `key` by Administration.tsx so it
+// re-mounts fresh on each open. Lazy initial state eliminates the prop-sync
+// effect and ensures stale form values are never carried between sessions.
 export default function UserFormModal({
   open,
   onClose,
@@ -27,23 +30,13 @@ export default function UserFormModal({
   user,
 }: Props) {
   const isEdit = Boolean(user)
-  const [username, setUsername] = useState('')
-  const [email, setEmail] = useState('')
-  const [displayName, setDisplayName] = useState('')
+  const [username, setUsername] = useState(() => user?.username ?? '')
+  const [email, setEmail] = useState(() => user?.email ?? '')
+  const [displayName, setDisplayName] = useState(() => user?.displayName ?? '')
   const [password, setPassword] = useState('')
-  const [roles, setRoles] = useState<Role[]>(['DEVELOPER'])
+  const [roles, setRoles] = useState<Role[]>(() => user?.roles ?? ['DEVELOPER'])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!open) return
-    setUsername(user?.username ?? '')
-    setEmail(user?.email ?? '')
-    setDisplayName(user?.displayName ?? '')
-    setPassword('')
-    setRoles(user?.roles ?? ['DEVELOPER'])
-    setError(null)
-  }, [open, user])
 
   const toggleRole = (role: Role) => {
     setRoles((current) =>

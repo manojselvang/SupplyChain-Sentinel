@@ -4,6 +4,7 @@ import PageHeader from '../components/PageHeader'
 import Pagination from '../components/Pagination'
 import { listArtifactVerifications } from '../api/artifactVerifications'
 import { extractApiError } from '../api/client'
+import { useRequest } from '../hooks/useRequest'
 import { VERIFICATION_STATUSES, VERIFICATION_MODES, type ArtifactVerification, type Page } from '../types'
 
 // ── Status badge ─────────────────────────────────────────────
@@ -31,25 +32,29 @@ export default function ArtifactVerifications() {
   const [modeFilter, setModeFilter] = useState('')
   const [page, setPage] = useState(0)
 
-  const fetchData = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-    try {
-      const result = await listArtifactVerifications({
-        status: statusFilter || undefined,
-        page,
-        size: 20,
-        sort: 'createdAt,desc',
-      })
-      setData(result)
-    } catch (err) {
-      setError(extractApiError(err as Parameters<typeof extractApiError>[0]).message)
-    } finally {
-      setLoading(false)
-    }
-  }, [statusFilter, page])
+  const fetchData = useCallback((signal: AbortSignal) => listArtifactVerifications({
+    status: statusFilter || undefined,
+    page, size: 20, sort: 'createdAt,desc',
+  }, signal), [statusFilter, page])
 
-  useEffect(() => { fetchData() }, [fetchData])
+  const { run } = useRequest()
+
+  useEffect(() => {
+    run(
+      signal => fetchData(signal),
+      result  => { setLoading(false); setError(null); setData(result) },
+      err     => { setLoading(false); setError(extractApiError(err as Parameters<typeof extractApiError>[0]).message) },
+    )
+  }, [run, fetchData])
+
+  const refresh = () => {
+    setLoading(true); setError(null)
+    run(
+      signal => fetchData(signal),
+      result  => { setLoading(false); setData(result) },
+      err     => { setLoading(false); setError(extractApiError(err as Parameters<typeof extractApiError>[0]).message) },
+    )
+  }
 
   return (
     <div>
@@ -57,7 +62,7 @@ export default function ArtifactVerifications() {
         title="Artifact Integrity"
         subtitle="CI-reported Cosign verification results — cryptographic verification is performed by the CI pipeline, not this platform"
         actions={
-          <button onClick={fetchData} className="btn-secondary text-sm">
+          <button onClick={refresh} className="btn-secondary text-sm">
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0011.667 0l3.181-3.183m-4.991-2.698v-4.992m0 0h-4.992m4.992 0l-3.181-3.183a8.25 8.25 0 00-11.667 0l-3.18 3.183" />
             </svg>

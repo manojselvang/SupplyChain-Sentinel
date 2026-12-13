@@ -1,0 +1,231 @@
+# Production frontend deployment for SupplyChain Sentinel.
+#
+# Deploys frontend/dist to the private S3 origin bucket behind the
+# CloudFront distribution. Uploads fingerprinted assets first, other
+# public files second, and index.html last so that every asset
+# referenced by the published HTML already exists in the bucket.
+#
+# AWS authentication uses GitHub Actions OIDC federation only.
+# The IAM role trust policy accepts exactly one immutable subject:
+#   repo:manojselvang@144434478/SupplyChain-Sentinel@1445616225:ref:refs/heads/main
+# No GitHub Environment is used, because that would change the OIDC
+# subject format and break the trust relationship.
+
+name: Deploy Frontend
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/deploy-frontend.yml'
+  workflow_dispatch:
+
+# Serialize production deployments. Never cancel a deployment that is
+# already in progress.
+concurrency:
+  group: deploy-frontend-production
+  cancel-in-progress: false
+
+env:
+  AWS_ACCOUNT_ID: '526247032409'
+  AWS_REGION: ap-south-1
+  AWS_ROLE_ARN: arn:aws:iam::526247032409:role/scs-dev-github-frontend-deploy
+  S3_BUCKET: scs-frontend-526247032409-ap-south-1
+  SITE_URL: https://d1gfp627ogszt8.cloudfront.net
+
+jobs:
+  deploy:
+    name: Build and deploy frontend
+    runs-on: ubuntu-latest
+    # The deployment job runs only for the main branch. The immutable
+    # OIDC subject in the IAM trust policy also pins ref:refs/heads/main.
+    if: github.ref == 'refs/heads/main'
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      # actions/checkout v6.1.0
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      # actions/setup-node v7.2.0
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Build
+        working-directory: frontend
+        env:
+          VITE_API_BASE_URL: /api/v1
+        run: npm run build
+
+      # Vite emits content-hashed filenames under dist/assets/. The
+      # one-year immutable Cache-Control policy is only safe for files
+      # whose names change when their content changes, so verify that
+      # every asset file is fingerprinted before uploading.
+      - name: Verify fingerprinted asset filenames
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+
+          if [ ! -d dist/assets ] || [ -z "$(ls -A dist/assets 2>/dev/null)" ]; then
+            echo "::error::dist/assets/ is missing or empty; refusing to apply immutable cache policy."
+            exit 1
+          fi
+
+          bad=$(find dist/assets -type f | grep -Ev -- '-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::Files under dist/assets/ are not content-hashed; refusing to apply immutable cache policy:"
+            echo "$bad"
+            exit 1
+          fi
+
+          echo "All dist/assets/ files are fingerprinted:"
+          ls -1 dist/assets
+
+      # aws-actions/configure-aws-credentials v6.3.2
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: scs-frontend-deploy-${{ github.run_id }}-${{ github.run_attempt }}
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
+
+      - name: Verify AWS identity
+        run: |
+          set -euo pipefail
+
+          account=$(aws sts get-caller-identity --query 'Account' --output text)
+          arn=$(aws sts get-caller-identity --query 'Arn' --output text)
+          echo "Assumed role ARN: $arn"
+
+          if [ "$account" != "$AWS_ACCOUNT_ID" ]; then
+            echo "::error::Deploying with unexpected AWS account $account (expected $AWS_ACCOUNT_ID)."
+            exit 1
+          fi
+
+      # 1. Fingerprinted assets first: content-hashed names allow a
+      #    one-year immutable cache policy.
+      - name: Upload fingerprinted assets
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+
+          aws s3 cp dist/assets/ "s3://${S3_BUCKET}/assets/" \
+            --recursive \
+            --cache-control "public, max-age=31536000, immutable"
+
+      # 2. Other public files (for example sentinel-logo.svg): short
+      #    public cache. assets/* and index.html are excluded because
+      #    they are uploaded by their own dedicated steps.
+      - name: Upload other public files
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+
+          aws s3 cp dist/ "s3://${S3_BUCKET}/" \
+            --recursive \
+            --exclude "assets/*" \
+            --exclude "index.html" \
+            --cache-control "public, max-age=86400"
+
+      # 3. index.html last, so the referenced hashed assets are already
+      #    live when the new HTML becomes the served entry point.
+      - name: Upload index.html
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+
+          aws s3 cp dist/index.html "s3://${S3_BUCKET}/index.html" \
+            --cache-control "no-cache, no-store, must-revalidate" \
+            --content-type "text/html; charset=utf-8"
+
+      # Smoke tests run against the public CloudFront URL. The S3 bucket
+      # is private and the deployment role has no s3:GetObject permission,
+      # so object contents are verified through CloudFront only. Asset
+      # paths are read from the locally built dist/index.html, which is
+      # the exact file uploaded in the previous step.
+      - name: Smoke test deployment
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+
+          status() { curl -sS -o /dev/null -w '%{http_code}' "$1"; }
+          headers() { curl -sSI "$1"; }
+
+          fail() { echo "::error::$1"; exit 1; }
+
+          # Homepage must return HTTP 200.
+          code=$(status "${SITE_URL}/")
+          [ "$code" = "200" ] || fail "GET / returned $code (expected 200)"
+          echo "GET / -> 200"
+
+          # SPA route must return HTTP 200 and HTML.
+          code=$(status "${SITE_URL}/dashboard")
+          [ "$code" = "200" ] || fail "GET /dashboard returned $code (expected 200)"
+          body=$(curl -fsS "${SITE_URL}/dashboard")
+          echo "$body" | grep -Eqi '<!doctype[[:space:]]+html' \
+            || fail "GET /dashboard did not return HTML"
+          echo "GET /dashboard -> 200 (HTML)"
+
+          # Homepage must carry the no-cache directives.
+          home_headers=$(headers "${SITE_URL}/")
+          cache_html=$(printf '%s' "$home_headers" | grep -i '^cache-control:' | tr -d '\r' || true)
+          [ -n "$cache_html" ] || fail "GET / returned no Cache-Control header"
+          echo "$cache_html" | grep -qi 'no-cache' \
+            || fail "GET / Cache-Control missing no-cache: $cache_html"
+          echo "$cache_html" | grep -qi 'no-store' \
+            || fail "GET / Cache-Control missing no-store: $cache_html"
+          echo "$cache_html" | grep -qi 'must-revalidate' \
+            || fail "GET / Cache-Control missing must-revalidate: $cache_html"
+          echo "GET / Cache-Control: $cache_html"
+
+          # Extract the hashed JS and CSS paths referenced by the newly
+          # deployed index.html.
+          js_path=$(grep -oE 'src="[^"]+\.js"' dist/index.html | head -n 1 | sed 's/^src="//; s/"$//')
+          css_path=$(grep -oE 'href="[^"]+\.css"' dist/index.html | head -n 1 | sed 's/^href="//; s/"$//')
+
+          [ -n "$js_path" ] || fail "No JavaScript asset path found in dist/index.html"
+          [ -n "$css_path" ] || fail "No CSS asset path found in dist/index.html"
+
+          js_path="${js_path#"$SITE_URL"}"
+          css_path="${css_path#"$SITE_URL"}"
+          js_path="${js_path#/}"
+          css_path="${css_path#/}"
+
+          for label_path in "JS:${js_path}" "CSS:${css_path}"; do
+            label="${label_path%%:*}"
+            path="${label_path#*:}"
+            url="${SITE_URL}/${path}"
+
+            code=$(status "$url")
+            [ "$code" = "200" ] || fail "GET $url returned $code (expected 200)"
+
+            asset_headers=$(headers "$url")
+            cache_asset=$(printf '%s' "$asset_headers" | grep -i '^cache-control:' | tr -d '\r' || true)
+            [ -n "$cache_asset" ] || fail "GET $url returned no Cache-Control header"
+            echo "$cache_asset" | grep -qi 'max-age=31536000' \
+              || fail "$label asset Cache-Control missing max-age=31536000: $cache_asset"
+            echo "$cache_asset" | grep -qi 'immutable' \
+              || fail "$label asset Cache-Control missing immutable: $cache_asset"
+
+            echo "GET $path -> 200, Cache-Control: $cache_asset"
+          done
+
+          echo "Smoke tests passed."

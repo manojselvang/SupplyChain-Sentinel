@@ -18,8 +18,8 @@ export interface UpdateUserRequest {
   password?: string
 }
 
-export async function listUsers(): Promise<ManagedUser[]> {
-  const response = await apiClient.get<ManagedUser[]>('/users')
+export async function listUsers(signal?: AbortSignal): Promise<ManagedUser[]> {
+  const response = await apiClient.get<ManagedUser[]>('/users', { signal })
   return response.data
 }
 

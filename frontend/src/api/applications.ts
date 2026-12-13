@@ -15,13 +15,13 @@ export interface ListApplicationsParams {
   sort?: string
 }
 
-export async function listApplications(params: ListApplicationsParams): Promise<Page<Application>> {
-  const response = await apiClient.get<Page<Application>>('/applications', { params })
+export async function listApplications(params: ListApplicationsParams, signal?: AbortSignal): Promise<Page<Application>> {
+  const response = await apiClient.get<Page<Application>>('/applications', { params, signal })
   return response.data
 }
 
-export async function getApplication(id: string): Promise<Application> {
-  const response = await apiClient.get<Application>(`/applications/${id}`)
+export async function getApplication(id: string, signal?: AbortSignal): Promise<Application> {
+  const response = await apiClient.get<Application>(`/applications/${id}`, { signal })
   return response.data
 }
 

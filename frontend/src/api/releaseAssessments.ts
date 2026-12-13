@@ -10,13 +10,13 @@ export interface ListAssessmentsParams {
   sort?: string
 }
 
-export async function listAssessments(params: ListAssessmentsParams): Promise<Page<ReleaseAssessment>> {
-  const response = await apiClient.get<Page<ReleaseAssessment>>('/release-assessments', { params })
+export async function listAssessments(params: ListAssessmentsParams, signal?: AbortSignal): Promise<Page<ReleaseAssessment>> {
+  const response = await apiClient.get<Page<ReleaseAssessment>>('/release-assessments', { params, signal })
   return response.data
 }
 
-export async function getAssessment(id: string): Promise<ReleaseAssessment> {
-  const response = await apiClient.get<ReleaseAssessment>(`/release-assessments/${id}`)
+export async function getAssessment(id: string, signal?: AbortSignal): Promise<ReleaseAssessment> {
+  const response = await apiClient.get<ReleaseAssessment>(`/release-assessments/${id}`, { signal })
   return response.data
 }
 

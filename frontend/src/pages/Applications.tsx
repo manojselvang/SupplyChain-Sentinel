@@ -6,7 +6,8 @@ import ConfirmDialog from '../components/ConfirmDialog'
 import ApplicationFormModal from './ApplicationFormModal'
 import { listApplications, deleteApplication } from '../api/applications'
 import { extractApiError } from '../api/client'
-import { useAuth } from '../context/AuthContext'
+import { useAuth } from '../context/useAuth'
+import { useRequest } from '../hooks/useRequest'
 import {
   CRITICALITY_LEVELS,
   LIFECYCLE_STATUSES,
@@ -110,30 +111,38 @@ export default function Applications() {
     return () => clearTimeout(timer)
   }, [searchInput])
 
-  // Fetch data
-  const fetchData = useCallback(async () => {
+  // Returns the raw API promise — no setState inside.
+  const fetchData = useCallback((signal: AbortSignal) => listApplications({
+    search: search || undefined,
+    criticality: criticalityFilter || undefined,
+    lifecycleStatus: lifecycleFilter || undefined,
+    page,
+    size: pageSize,
+    sort: sort ? `${sort.field},${sort.dir}` : undefined,
+  }, signal), [search, criticalityFilter, lifecycleFilter, page, sort])
+
+  const { run } = useRequest()
+
+  // Auto-fetch on dependency change. `run` aborts any previous in-flight
+  // request and uses a generation counter so stale responses are discarded
+  // even if fetch and refresh race each other.
+  useEffect(() => {
+    run(
+      signal => fetchData(signal),
+      result  => { setLoading(false); setError(null); setData(result) },
+      err     => { setLoading(false); setError(extractApiError(err as Parameters<typeof extractApiError>[0]).message) },
+    )
+  }, [run, fetchData])
+
+  const refresh = () => {
     setLoading(true)
     setError(null)
-    try {
-      const result = await listApplications({
-        search: search || undefined,
-        criticality: criticalityFilter || undefined,
-        lifecycleStatus: lifecycleFilter || undefined,
-        page,
-        size: pageSize,
-        sort: sort ? `${sort.field},${sort.dir}` : undefined,
-      })
-      setData(result)
-    } catch (err) {
-      setError(extractApiError(err as Parameters<typeof extractApiError>[0]).message)
-    } finally {
-      setLoading(false)
-    }
-  }, [search, criticalityFilter, lifecycleFilter, page, sort])
-
-  useEffect(() => {
-    fetchData()
-  }, [fetchData])
+    run(
+      signal => fetchData(signal),
+      result  => { setLoading(false); setData(result) },
+      err     => { setLoading(false); setError(extractApiError(err as Parameters<typeof extractApiError>[0]).message) },
+    )
+  }
 
   // Handlers
 
@@ -163,7 +172,7 @@ export default function Applications() {
     try {
       await deleteApplication(deleteTarget.id)
       setDeleteTarget(null)
-      fetchData()
+      refresh()
     } catch (err) {
       setError(extractApiError(err as Parameters<typeof extractApiError>[0]).message)
       setDeleteTarget(null)
@@ -184,7 +193,7 @@ export default function Applications() {
         subtitle="Application inventory — register, manage and track security posture"
         actions={
           <div className="flex items-center gap-2">
-            <button onClick={fetchData} className="btn-secondary text-sm" title="Refresh">
+            <button onClick={refresh} className="btn-secondary text-sm" title="Refresh">
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0011.667 0l3.181-3.183m-4.991-2.698v-4.992m0 0h-4.992m4.992 0l-3.181-3.183a8.25 8.25 0 00-11.667 0l-3.18 3.183" />
               </svg>
@@ -335,11 +344,12 @@ export default function Applications() {
         )}
       </div>
 
-      {/* Create / Edit modal */}
+      {/* Create / Edit modal — keyed so every open targets a fresh form state */}
       <ApplicationFormModal
+        key={formOpen ? (editApp ? `edit-${editApp.id}` : 'create') : 'closed'}
         open={formOpen}
         onClose={() => setFormOpen(false)}
-        onSaved={fetchData}
+        onSaved={refresh}
         app={editApp}
       />
 

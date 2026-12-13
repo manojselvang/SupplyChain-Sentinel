@@ -5,6 +5,7 @@ import Pagination from '../components/Pagination'
 import Modal from '../components/Modal'
 import { listSboms, getSbomComponents } from '../api/sboms'
 import { extractApiError } from '../api/client'
+import { useRequest } from '../hooks/useRequest'
 import type { SbomDocument, SbomComponent, Page } from '../types'
 
 // ── Component inventory modal ────────────────────────────────
@@ -17,19 +18,23 @@ function ComponentModal({
   const [nameSearch, setNameSearch] = useState('')
   const [purlSearch, setPurlSearch] = useState('')
   const [page, setPage] = useState(0)
+  const { run } = useRequest()
 
+  // Debounced search: the timeout debounces keystrokes; useRequest aborts any
+  // in-flight request and applies a generation counter so stale responses are
+  // discarded when the search terms or page change rapidly.
   useEffect(() => {
     if (!open || !sbom) return
-    setLoading(true)
-    setComponents(null)
     const t = setTimeout(() => {
-      getSbomComponents(sbom.id, { name: nameSearch || undefined, purl: purlSearch || undefined, page, size: 25, sort: 'name,asc' })
-        .then(setComponents)
-        .catch(() => {})
-        .finally(() => setLoading(false))
+      setLoading(true)
+      run(
+        signal => getSbomComponents(sbom.id, { name: nameSearch || undefined, purl: purlSearch || undefined, page, size: 25, sort: 'name,asc' }, signal),
+        result  => { setLoading(false); setComponents(result) },
+        ()      => { setLoading(false); setComponents(null) },
+      )
     }, 200)
     return () => clearTimeout(t)
-  }, [sbom, open, nameSearch, purlSearch, page])
+  }, [sbom, open, nameSearch, purlSearch, page, run])
 
   if (!sbom) return null
 
@@ -119,20 +124,26 @@ export default function Sbom() {
   const [page, setPage] = useState(0)
   const [selectedSbom, setSelectedSbom] = useState<SbomDocument | null>(null)
 
-  const fetchData = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-    try {
-      const result = await listSboms({ page, size: 20, sort: 'createdAt,desc' })
-      setData(result)
-    } catch (err) {
-      setError(extractApiError(err as Parameters<typeof extractApiError>[0]).message)
-    } finally {
-      setLoading(false)
-    }
-  }, [page])
+  const fetchData = useCallback((signal: AbortSignal) => listSboms({ page, size: 20, sort: 'createdAt,desc' }, signal), [page])
 
-  useEffect(() => { fetchData() }, [fetchData])
+  const { run } = useRequest()
+
+  useEffect(() => {
+    run(
+      signal => fetchData(signal),
+      result  => { setLoading(false); setError(null); setData(result) },
+      err     => { setLoading(false); setError(extractApiError(err as Parameters<typeof extractApiError>[0]).message) },
+    )
+  }, [run, fetchData])
+
+  const refresh = () => {
+    setLoading(true); setError(null)
+    run(
+      signal => fetchData(signal),
+      result  => { setLoading(false); setData(result) },
+      err     => { setLoading(false); setError(extractApiError(err as Parameters<typeof extractApiError>[0]).message) },
+    )
+  }
 
   // Compact digest display
   const shortDigest = (d: string | null) =>
@@ -144,7 +155,7 @@ export default function Sbom() {
         title="SBOM Management"
         subtitle="Software Bill of Materials — component inventory from Syft-generated CycloneDX reports"
         actions={
-          <button onClick={fetchData} className="btn-secondary text-sm">
+          <button onClick={refresh} className="btn-secondary text-sm">
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0011.667 0l3.181-3.183m-4.991-2.698v-4.992m0 0h-4.992m4.992 0l-3.181-3.183a8.25 8.25 0 00-11.667 0l-3.18 3.183" />
             </svg>

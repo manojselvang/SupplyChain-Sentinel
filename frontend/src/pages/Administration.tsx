@@ -4,7 +4,8 @@ import PageHeader from '../components/PageHeader'
 import UserFormModal from './UserFormModal'
 import { listUsers, updateUser, deleteUser } from '../api/users'
 import { extractApiError } from '../api/client'
-import { useAuth } from '../context/AuthContext'
+import { useAuth } from '../context/useAuth'
+import { useRequest } from '../hooks/useRequest'
 import type { ManagedUser, Role } from '../types'
 
 const ROLES: Role[] = [
@@ -27,26 +28,26 @@ export default function Administration() {
   const [selectedUser, setSelectedUser] = useState<ManagedUser | null>(null)
   const [actionInProgress, setActionInProgress] = useState<string | null>(null)
 
-  const loadUsers = useCallback(async () => {
-    setLoading(true)
-    setError(null)
+  const loadUsers = useCallback((signal: AbortSignal) => listUsers(signal), [])
 
-    try {
-      const data = await listUsers()
-      setUsers(data)
-    } catch (err) {
-      setError(
-        extractApiError(err as Parameters<typeof extractApiError>[0]).message ||
-          'Unable to load users.',
-      )
-    } finally {
-      setLoading(false)
-    }
-  }, [])
+  const { run } = useRequest()
 
   useEffect(() => {
-    void loadUsers()
-  }, [loadUsers])
+    run(
+      signal => loadUsers(signal),
+      data   => { setLoading(false); setError(null); setUsers(data) },
+      err    => { setLoading(false); setError(extractApiError(err as Parameters<typeof extractApiError>[0]).message || 'Unable to load users.') },
+    )
+  }, [run, loadUsers])
+
+  const refresh = () => {
+    setLoading(true); setError(null)
+    run(
+      signal => loadUsers(signal),
+      data   => { setLoading(false); setUsers(data) },
+      err    => { setLoading(false); setError(extractApiError(err as Parameters<typeof extractApiError>[0]).message || 'Unable to load users.') },
+    )
+  }
 
   const openCreateModal = () => {
     setSelectedUser(null)
@@ -66,7 +67,7 @@ export default function Administration() {
     setModalOpen(false)
     setSelectedUser(null)
     setSuccess('User saved successfully.')
-    await loadUsers()
+    refresh()
   }
 
   const handleToggleStatus = async (target: ManagedUser) => {
@@ -90,7 +91,7 @@ export default function Administration() {
     try {
       await updateUser(target.id, { enabled: !target.enabled })
       setSuccess(`User ${target.username} ${action}d successfully.`)
-      await loadUsers()
+      refresh()
     } catch (err) {
       setError(
         extractApiError(err as Parameters<typeof extractApiError>[0]).message ||
@@ -122,7 +123,7 @@ export default function Administration() {
     try {
       await deleteUser(target.id)
       setSuccess(`User ${target.username} deleted successfully.`)
-      await loadUsers()
+      refresh()
     } catch (err) {
       setError(
         extractApiError(err as Parameters<typeof extractApiError>[0]).message ||
@@ -203,9 +204,8 @@ export default function Administration() {
           <button
             type="button"
             className="btn-secondary text-sm"
-            onClick={() => void loadUsers()}
-            disabled={loading}
-          >
+            onClick={() => refresh()}
+            disabled={loading}          >
             Refresh
           </button>
         </div>
@@ -344,6 +344,7 @@ export default function Administration() {
       </div>
 
       <UserFormModal
+        key={modalOpen ? (selectedUser ? `edit-${selectedUser.id}` : 'create') : 'closed'}
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         onSaved={() => void handleSaved()}
