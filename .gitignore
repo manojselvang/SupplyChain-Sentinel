@@ -48,3 +48,8 @@ tools/
 # Logs and temporary files
 *.log
 *.tmp
+
+# Local secrets
+.local-secrets/
+
+/backend-sbom-payload.json
