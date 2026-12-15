@@ -1,0 +1,23 @@
+{
+  "applicationKey": "supplychain-sentinel",
+  "externalVerificationId": "manual-cosign-20261215-001",
+  "artifactReference": "supplychain-sentinel-backend-0.1.0.jar@sha256:906397431fdcdc266477daf67a818bb8ac1aa763415f5745bc9ac5477ad60acf",
+  "artifactDigest": "906397431fdcdc266477daf67a818bb8ac1aa763415f5745bc9ac5477ad60acf",
+  "verificationMode": "KEY",
+  "verificationStatus": "VERIFIED",
+  "publicKeyFingerprint": "2452b3054c1c807829cd63f34a0c2a7048c52a642956009a88dc8f69a6e4bb4f",
+  "cosignVersion": "v3.1.4",
+  "verifiedAt": "2026-12-15T17:05:49Z",
+  "reportedAt": "2026-12-15T17:05:49Z",
+  "verificationEvidence": {
+    "method": "cosign verify-blob",
+    "result": "Verified OK",
+    "bundleKeys": [
+      "mediaType",
+      "messageSignature",
+      "verificationMaterial"
+    ],
+    "artifactType": "Spring Boot executable JAR"
+  },
+  "signerIdentity": "cosign-public-key-sha256:2452b3054c1c807829cd63f34a0c2a7048c52a642956009a88dc8f69a6e4bb4f"
+}
