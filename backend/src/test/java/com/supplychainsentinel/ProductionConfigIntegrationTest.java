@@ -40,9 +40,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @ActiveProfiles({"test", "prod"})
 @TestPropertySource(properties = {
-        "DB_HOST=127.0.0.1",
-        "DB_PORT=5433",
-        "DB_NAME=supplychain_sentinel_test",
         // DB_USERNAME and DB_PASSWORD are NOT set here — both arrive from
         // the process environment (DB_USERNAME / DB_PASSWORD env vars),
         // the same mechanism used by every other integration test.
