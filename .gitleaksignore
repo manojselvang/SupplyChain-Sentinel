@@ -1,0 +1,5 @@
+# Synthetic test values in ProductionConfigLifecycleTest.
+# These are deliberately invalid fixtures, not credentials.
+b06b973d85d1dd3ca42e4b52df0ff39ff364e496:backend/src/test/java/com/supplychainsentinel/ProductionConfigLifecycleTest.java:generic-api-key:165
+b06b973d85d1dd3ca42e4b52df0ff39ff364e496:backend/src/test/java/com/supplychainsentinel/ProductionConfigLifecycleTest.java:generic-api-key:170
+b06b973d85d1dd3ca42e4b52df0ff39ff364e496:backend/src/test/java/com/supplychainsentinel/ProductionConfigLifecycleTest.java:generic-api-key:229
