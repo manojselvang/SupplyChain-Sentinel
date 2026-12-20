@@ -361,7 +361,7 @@ public class ReleaseAssessmentService {
     private List<String> parseStringList(String json) {
         try {
             if (json == null) return List.of();
-            List<Object> list = new com.fasterxml.jackson.databind.ObjectMapper().readValue(json, List.class);
+            List<Object> list = new tools.jackson.databind.ObjectMapper().readValue(json, List.class);
             return list.stream().map(Object::toString).toList();
         } catch (Exception e) { return List.of(); }
     }

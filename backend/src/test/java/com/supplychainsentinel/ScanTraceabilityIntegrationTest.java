@@ -1,7 +1,7 @@
 
 package com.supplychainsentinel;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.supplychainsentinel.entity.InventoryApplication;
 import com.supplychainsentinel.entity.Role;
 import com.supplychainsentinel.entity.User;
@@ -9,7 +9,7 @@ import com.supplychainsentinel.repository.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;

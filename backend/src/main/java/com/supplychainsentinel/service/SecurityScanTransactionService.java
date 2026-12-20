@@ -1,10 +1,10 @@
 package com.supplychainsentinel.service;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.databind.node.ArrayNode;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.SerializationFeature;
+import tools.jackson.databind.node.ArrayNode;
 import com.supplychainsentinel.dto.SecurityScanIngestionRequest;
 import com.supplychainsentinel.dto.SecurityScanResponse;
 import com.supplychainsentinel.dto.SecurityFindingResponse;
@@ -70,9 +70,10 @@ public class SecurityScanTransactionService {
         parserList.forEach(p -> this.parsers.put(p.reportFormat(), p));
 
         // Configure ObjectMapper for deterministic JSON serialization
-        this.objectMapper = objectMapper.copy();
-        this.objectMapper.configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
-        this.objectMapper.configure(SerializationFeature.INDENT_OUTPUT, false);
+        this.objectMapper = objectMapper.rebuild()
+                .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+                .disable(SerializationFeature.INDENT_OUTPUT)
+                .build();
     }
 
     // Getters for orchestration service access
@@ -255,7 +256,7 @@ public class SecurityScanTransactionService {
             byte[] hash = md.digest(canonicalJson.getBytes(StandardCharsets.UTF_8));
             return String.format("%064x", new BigInteger(1, hash));
 
-        } catch (NoSuchAlgorithmException | JsonProcessingException e) {
+        } catch (NoSuchAlgorithmException | JacksonException e) {
             throw new IllegalStateException("Failed to compute fingerprint", e);
         }
     }
@@ -268,7 +269,7 @@ public class SecurityScanTransactionService {
     private JsonNode sortKeysRecursively(JsonNode node) {
         if (node.isObject()) {
             Map<String, JsonNode> sortedFields = new TreeMap<>();
-            node.fields().forEachRemaining(entry -> sortedFields.put(entry.getKey(), sortKeysRecursively(entry.getValue())));
+            node.properties().forEach(entry -> sortedFields.put(entry.getKey(), sortKeysRecursively(entry.getValue())));
             return objectMapper.valueToTree(sortedFields);
         } else if (node.isArray()) {
             ArrayNode arrayNode = objectMapper.createArrayNode();

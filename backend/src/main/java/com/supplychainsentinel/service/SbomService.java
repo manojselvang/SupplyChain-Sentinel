@@ -1,6 +1,6 @@
 package com.supplychainsentinel.service;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import com.supplychainsentinel.dto.SbomDocumentResponse;
 import com.supplychainsentinel.dto.SbomComponentResponse;
 import com.supplychainsentinel.dto.SbomIngestionRequest;
