@@ -53,3 +53,9 @@ tools/
 .local-secrets/
 
 /backend-sbom-payload.json
+
+# Local Trivy scan reports
+trivy-backend-sbom.json
+trivy-jar-report.json
+trivy-maven-report.json
+trivy-sbom-report.json
