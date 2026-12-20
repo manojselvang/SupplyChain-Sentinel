@@ -1,6 +1,6 @@
 package com.supplychainsentinel.security;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 class IngestionKeyFilterTest {
 
-    private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     private static final String VALID_KEY = "a-valid-server-key-at-least-32-bytes-long!!!";
     private static final String INGESTION_PATH = "/api/v1/integrations/security-scans";

@@ -72,6 +72,18 @@ jobs:
       - name: Run tests
         run: ./mvnw --batch-mode --no-transfer-progress clean verify
 
+      - name: Scan backend dependencies with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: backend
+          version: v0.76.1
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          format: table
+          exit-code: '1'
+
       - name: Upload backend JAR
         uses: actions/upload-artifact@v7
         with:

@@ -1,6 +1,6 @@
 package com.supplychainsentinel.dto;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import jakarta.validation.constraints.NotBlank;
 
 import java.time.Instant;

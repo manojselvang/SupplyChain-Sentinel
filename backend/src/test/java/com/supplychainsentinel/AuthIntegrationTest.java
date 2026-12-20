@@ -1,6 +1,6 @@
 package com.supplychainsentinel;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.supplychainsentinel.dto.CreateUserRequest;
 import com.supplychainsentinel.entity.Role;
 import com.supplychainsentinel.entity.User;
@@ -13,7 +13,7 @@ import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -172,7 +172,11 @@ class AuthIntegrationTest {
         String newRefreshToken = extractRefreshCookie(refreshResult);
 
         // The old and new refresh tokens should be different
-        assert !oldRefreshToken.equals(newRefreshToken) : "Refresh token should be rotated";
+        org.junit.jupiter.api.Assertions.assertNotEquals(
+            oldRefreshToken,
+            newRefreshToken,
+            "Refresh token should be rotated"
+            );
     }
 
     @Test

@@ -1,8 +1,8 @@
 package com.supplychainsentinel.service;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.SerializationFeature;
 import com.supplychainsentinel.dto.CiReleaseGateResponse;
 import com.supplychainsentinel.entity.*;
 import com.supplychainsentinel.exception.AuthException;
@@ -75,9 +75,10 @@ public class ReleaseGateTransactionService {
 
         // ObjectMapper configured for deterministic canonical JSON serialization:
         // recursively sorted object keys, no indentation.
-        this.canonicalMapper = objectMapper.copy();
-        this.canonicalMapper.configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
-        this.canonicalMapper.configure(SerializationFeature.INDENT_OUTPUT, false);
+        this.canonicalMapper = objectMapper.rebuild()
+                .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+                .disable(SerializationFeature.INDENT_OUTPUT)
+                .build();
     }
 
     // ── Internal entity resolution (inside the caller's transaction) ──
@@ -313,7 +314,7 @@ public class ReleaseGateTransactionService {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             byte[] hash = md.digest(canonicalJson.getBytes(StandardCharsets.UTF_8));
             return String.format("%064x", new BigInteger(1, hash));
-        } catch (NoSuchAlgorithmException | JsonProcessingException e) {
+        } catch (NoSuchAlgorithmException | JacksonException e) {
             throw new IllegalStateException("Failed to compute evidence fingerprint", e);
         }
     }

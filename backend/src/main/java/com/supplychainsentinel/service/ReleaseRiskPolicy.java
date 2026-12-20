@@ -1,7 +1,7 @@
 
 package com.supplychainsentinel.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.supplychainsentinel.entity.*;
 import com.supplychainsentinel.repository.*;
 import org.springframework.data.jpa.domain.Specification;

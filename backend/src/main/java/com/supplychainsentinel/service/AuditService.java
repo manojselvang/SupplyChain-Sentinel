@@ -1,6 +1,6 @@
 package com.supplychainsentinel.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.supplychainsentinel.dto.AuditEventResponse;
 import com.supplychainsentinel.entity.AuditEvent;
 import com.supplychainsentinel.repository.AuditEventRepository;

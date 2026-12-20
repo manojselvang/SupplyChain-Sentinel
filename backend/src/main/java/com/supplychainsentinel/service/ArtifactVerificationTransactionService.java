@@ -1,8 +1,8 @@
 package com.supplychainsentinel.service;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.SerializationFeature;
 import com.supplychainsentinel.dto.ArtifactVerificationIngestionRequest;
 import com.supplychainsentinel.dto.ArtifactVerificationResponse;
 import com.supplychainsentinel.entity.ArtifactVerification;
@@ -65,9 +65,10 @@ public class ArtifactVerificationTransactionService {
         this.pipelineRunRepository = pipelineRunRepository;
 
         // Deterministic JSON serialization: sorted object keys, no indentation
-        this.objectMapper = objectMapper.copy();
-        this.objectMapper.configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
-        this.objectMapper.configure(SerializationFeature.INDENT_OUTPUT, false);
+        this.objectMapper = objectMapper.rebuild()
+                .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+                .disable(SerializationFeature.INDENT_OUTPUT)
+                .build();
     }
 
     // Getters for orchestrator access
@@ -133,7 +134,7 @@ public class ArtifactVerificationTransactionService {
             try {
                 data.put("verificationEvidence",
                         objectMapper.readValue(request.verificationEvidence().toString(), Object.class));
-            } catch (JsonProcessingException e) {
+            } catch (JacksonException e) {
                 throw new IllegalStateException("Failed to canonicalize verification evidence", e);
             }
         }
@@ -142,7 +143,7 @@ public class ArtifactVerificationTransactionService {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             byte[] hash = md.digest(canonicalJson.getBytes(StandardCharsets.UTF_8));
             return String.format("%064x", new BigInteger(1, hash));
-        } catch (NoSuchAlgorithmException | JsonProcessingException e) {
+        } catch (NoSuchAlgorithmException | JacksonException e) {
             throw new IllegalStateException("Failed to compute evidence fingerprint", e);
         }
     }
