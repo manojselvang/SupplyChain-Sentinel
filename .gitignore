@@ -59,3 +59,8 @@ trivy-backend-sbom.json
 trivy-jar-report.json
 trivy-maven-report.json
 trivy-sbom-report.json
+
+# Local SupplyChain Sentinel integration test artifacts
+artifact-verification-*.json
+sbom-payload.json
+login-response.json
