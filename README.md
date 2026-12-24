@@ -2,21 +2,34 @@
 ### Software Supply Chain Risk & Release Assurance Platform
 
 [![Java 21](https://img.shields.io/badge/Java-21-ED8B00?logo=openjdk&logoColor=white)](https://adoptium.net/)
-[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5-6DB33F?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
-[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
-[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](https://docs.docker.com/compose/)
-[![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-CI%2FCD-2088FF?logo=githubactions&logoColor=white)](https://docs.github.com/en/actions)
-[![Kubernetes](https://img.shields.io/badge/EKS-Planned-326CE5?logo=kubernetes&logoColor=white)](https://aws.amazon.com/eks/)
-[![Terraform](https://img.shields.io/badge/Terraform-Planned-7B42BC?logo=terraform&logoColor=white)](https://www.terraform.io/)
-[![DevSecOps](https://img.shields.io/badge/DevSecOps-Platform-FF6B6B)](https://owasp.org/www-project-devsecops-guideline/)
+[![Spring Boot 4.2](https://img.shields.io/badge/Spring%20Boot-4.2-6DB33F?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
+[![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+[![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-CI-2088FF?logo=githubactions&logoColor=white)](https://docs.github.com/en/actions)
+[![Amazon EKS](https://img.shields.io/badge/Amazon-EKS-FF9900?logo=amazonaws&logoColor=white)](https://aws.amazon.com/eks/)
+[![Terraform](https://img.shields.io/badge/Terraform-Provisioned-7B42BC?logo=terraform&logoColor=white)](https://www.terraform.io/)
+[![Cosign](https://img.shields.io/badge/Cosign-Image%20Signing-2F4F4F)](https://docs.sigstore.dev/cosign/)
 
 ---
 
-SupplyChain Sentinel is a **portfolio-grade DevSecOps platform** that centralizes software supply-chain security evidence and enforces release assurance gates across the software development lifecycle.
+SupplyChain Sentinel is a **software supply-chain security and release assurance platform** that centralizes security evidence across the CI/CD lifecycle.
 
-It collects CI/CD pipeline metadata, normalizes security scanner results, manages SBOMs, tracks artifact integrity, and produces deterministic, explainable release-risk decisions — giving security engineers and release managers a single place to understand whether a software artifact is safe to ship.
+It brings together application inventory, pipeline execution metadata, vulnerability findings, Software Bills of Materials (SBOMs), artifact-signature verification evidence, and release-risk assessments.
+
+The platform helps engineering and security teams answer a critical question:
+
+**Does this software release have sufficient security evidence to proceed?**
+
+## Live Deployment
+
+| Resource | Link |
+|---|---|
+| Live application | https://d1gfp627ogszt8.cloudfront.net |
+| Source code | https://github.com/manojselvang/SupplyChain-Sentinel |
+| Infrastructure code | https://github.com/manojselvang/SupplyChain-Sentinel-Terraform |
+
+The application is deployed on AWS. The React frontend is hosted through private Amazon S3 and CloudFront, while the Spring Boot backend runs on Amazon EKS and uses Amazon RDS PostgreSQL.
+---
 
 **Why it exists:** Modern engineering teams run Trivy, Gitleaks, SonarQube, Syft, and Cosign in parallel, but the results land in separate dashboards. SupplyChain Sentinel ingests all that evidence, correlates it with a specific pipeline run and artifact digest, and answers a clear question: should this release proceed?
 
@@ -127,62 +140,95 @@ flowchart TD
     Cosign -->|POST /integrations/artifact-verifications| API
     SARIF -->|POST /integrations/security-scans| API
     CI -->|POST /integrations/pipeline-runs| API
-    CI -->|POST /integrations/release-gates/evaluate| API
+    CI -.->|Optional integration: POST /integrations/release-gates/evaluate| API
 
     subgraph Backend [Spring Boot Backend]
         API[Ingestion API\nX-CI-INGESTION-KEY] --> Engine[Release Risk Engine\nSCS-RELEASE-POLICY-V1]
-        Engine --> DB[(PostgreSQL 17\nFlyway Migrations V1-V8)]
+        Engine --> DB[(PostgreSQL 17\nFlyway Migrations V1-V14)]
     end
 
     Dashboard[React Dashboard\nTailwind + ECharts] -->|JWT Bearer| API
     RM[Release Manager] -->|Approve / Reject| Dashboard
 ```
 
-### Planned AWS Deployment Architecture
+### Deployed AWS Architecture
 
-```
-React (dist/) ──► S3 Private Bucket ──► CloudFront OAC ──► Users
+```text
+                         Users
+                           |
+                           v
+                  Amazon CloudFront
+                           |
+                           v
+                 Private Amazon S3
+                  (React frontend)
 
-Spring Boot JAR ──► Docker Image ──► Docker Hub ──► Amazon EKS (pods)
-                                                          │
-                                                          ▼
-                                                  Amazon RDS PostgreSQL
-                                                  (private subnets)
+                           |
+                      API requests
+                           |
+                           v
+                    Application ALB
+                           |
+                           v
+                    Amazon EKS
+                  (Spring Boot API)
+                           |
+                           v
+                  Amazon RDS PostgreSQL
 
-AWS Secrets Manager ──► EKS secrets injection
-Terraform             ──► Infrastructure provisioning
-GitHub Actions        ──► CI/CD and deployment
-```
+       AWS Secrets Manager
+                 |
+                 v
+       Secrets Store CSI Driver
+                 |
+                 v
+          EKS backend pods
 
-The AWS architecture is the **intended production deployment target**. It is designed and documented but not currently provisioned. The application is fully containerized and environment-variable-driven for this deployment.
+       Terraform
+          |
+          v
+   AWS infrastructure
+
+       GitHub Actions
+          |
+          v
+   Build, test, scan, publish
+          |
+          v
+       GHCR image
+          |
+          v
+   Cosign keyless signing
+   and signature verification
 
 ---
 
 ## Technology Stack
 
 ### Frontend
+
 | Technology | Version | Purpose |
 |---|---|---|
-| React | 19 | UI component library |
-| Vite | 6 | Build tool and dev server |
+| React | 19.3.1 | UI component library |
+| Vite | 6.4.5 | Build tool and dev server |
 | TypeScript | 5.7 | Static typing |
 | Tailwind CSS | 3.4 | Utility-first styling |
 | Apache ECharts | 5.5 | Dashboard charts and visualizations |
 | React Router | 7 | Client-side routing |
-| Axios | 1.7 | HTTP client with token refresh interceptor |
+| Axios | 1.21.0 | HTTP client with token refresh interceptor |
 
 ### Backend
+
 | Technology | Version | Purpose |
 |---|---|---|
 | Java | 21 | Runtime |
-| Spring Boot | 3.5 | Application framework |
-| Spring Security | 6.5 | Authentication, RBAC, stateless JWT |
-| Spring Data JPA | 3.5 | ORM and repository layer |
-| Hibernate | 6.6 | JPA implementation |
-| JJWT | 0.12 | JWT access and refresh token management |
-| Flyway | 11.7 | Append-only schema migrations |
-| springdoc-openapi | 2.6 | Swagger UI and OpenAPI spec |
-| Jackson | 2.18 | JSON serialization |
+| Spring Boot | 4.2.0 | Application framework |
+| Spring Security | Managed by Spring Boot | Authentication, RBAC, stateless JWT |
+| Spring Data JPA | Managed by Spring Boot | ORM and repository layer |
+| Hibernate | Managed by Spring Boot | JPA implementation |
+| JJWT | Verify in pom.xml | JWT access and refresh token management |
+| Flyway | Verify in pom.xml | Append-only schema migrations |
+| springdoc-openapi | Verify in pom.xml | Swagger UI and OpenAPI specification |
 
 ### Database
 | Technology | Purpose |
@@ -205,7 +251,7 @@ The AWS architecture is the **intended production deployment target**. It is des
 | Docker Compose | Local full-stack orchestration |
 | Nginx | Frontend static file server and API proxy |
 
-### Planned Infrastructure
+### Deployed Infrastructure
 | Technology | Purpose |
 |---|---|
 | Amazon EKS | Backend Kubernetes deployment |
@@ -213,7 +259,7 @@ The AWS architecture is the **intended production deployment target**. It is des
 | Amazon S3 + CloudFront | Frontend static hosting with OAC |
 | AWS Secrets Manager | Runtime secret injection |
 | Terraform | Infrastructure provisioning |
-| GitHub Actions | CI/CD and deployment pipelines |
+| GitHub Actions | Backend build, tests, Trivy scan, GHCR publishing, and Cosign signing/verification |
 
 ---
 
@@ -222,7 +268,7 @@ The AWS architecture is the **intended production deployment target**. It is des
 | Phase | Description | Status |
 |---|---|---|
 | 1 | Project Foundation — Spring Boot + React + PostgreSQL + Docker Compose | ✅ Complete |
-| 2 | Authentication, JWT and RBAC — Five roles, refresh-token rotation, BCrypt | ✅ Complete |
+| 2 | Authentication, JWT and RBAC — four roles, refresh-token rotation, BCrypt | ✅ Complete |
 | 3 | Application Inventory — Full CRUD, search, filtering, pagination | ✅ Complete |
 | 4 | Executive Dashboard — Database-derived KPIs and ECharts visualizations | ✅ Complete |
 | 5 | CI/CD Integration — Jenkins + GitHub Actions pipeline ingestion | ✅ Complete |
@@ -234,22 +280,16 @@ The AWS architecture is the **intended production deployment target**. It is des
 
 ## Screenshots
 
-No screenshots have been captured yet. To document the UI:
+The project currently includes a GitHub Pull Request screenshot
+demonstrating the CI validation workflow.
 
-1. Run the application locally (see [Quick Start](#quick-start)).
-2. Navigate to each section of the dashboard.
-3. Save screenshots to `docs/screenshots/`.
-4. Reference them here using `![Alt text](docs/screenshots/filename.png)`.
+![GitHub Pull Request CI validation](Project%20Screenshots/GitHub%20Pull%20Request%20sample%20for%20test%20running.png)
 
-Suggested captures:
-- `docs/screenshots/dashboard-overview.png` — Executive dashboard with KPI cards and charts
-- `docs/screenshots/application-inventory.png` — Application list with criticality badges
-- `docs/screenshots/pipeline-runs.png` — CI/CD pipeline history
-- `docs/screenshots/security-findings.png` — Findings table with severity filter
-- `docs/screenshots/sbom-management.png` — SBOM list and component inventory modal
-- `docs/screenshots/artifact-verifications.png` — Cosign verification history
-- `docs/screenshots/release-assessment.png` — PASS/WARN/BLOCK decision with evidence
-- `docs/screenshots/release-detail.png` — Full evidence breakdown and approval history
+Additional application screenshots covering the dashboard, application
+inventory, SBOM management, artifact verification, and release
+assessments will be added as the project documentation evolves.
+
+Additional application screenshots can be added here as they become available.
 
 ---
 
@@ -264,8 +304,8 @@ Suggested captures:
 
 ```bash
 # 1. Clone the repository
-git clone <repository-url>
-cd kiro_ai
+git clone https://github.com/manojselvang/SupplyChain-Sentinel.git
+cd SupplyChain-Sentinel
 
 # 2. Configure environment variables
 cp .env.example .env
@@ -407,7 +447,7 @@ A typical end-to-end workflow:
 2. **Register an application** — Applications → Register Application. Set criticality, owners, hosting environment.
 3. **Review the dashboard** — the Overview page shows real-time metrics from the database.
 4. **Configure CI/CD** — add the `CI_INGESTION_API_KEY` as a secret in Jenkins or GitHub Actions.
-5. **Execute a pipeline** — the CI workflow submits pipeline metadata, security scans, SBOM, and Cosign verification via the ingestion API.
+5. **Submit CI evidence** — use the integration endpoints to submit pipeline metadata, security scans, SBOMs, and CI-reported Cosign verification results. The currently validated GitHub Actions workflow builds, tests, scans, publishes, signs, and verifies the backend image; full evidence submission is not yet automated in that workflow.
 6. **Review findings** — Security Findings page shows normalized, deduplicated vulnerabilities from Trivy/SARIF.
 7. **Inspect the SBOM** — SBOM Management shows component inventory with version, PURL and license data.
 8. **Check artifact integrity** — Artifact Integrity page shows the CI-reported Cosign verification result.
@@ -420,28 +460,9 @@ A typical end-to-end workflow:
 
 ## RBAC
 
-Permissions are enforced in the Spring Security layer, not just the UI.
+The application defines four roles: `REQUESTOR`, `ASSESSOR`, `APPROVER`, and `ADMIN`. Authorization is enforced by the Spring Security backend, not only by frontend visibility.
 
-| Action | ADMIN | SECURITY_ENGINEER | DEVELOPER | RELEASE_MANAGER | AUDITOR |
-|---|:---:|:---:|:---:|:---:|:---:|
-| Register application | ✓ | ✓ | — | — | — |
-| Edit application | ✓ | ✓ | — | — | — |
-| Delete application | ✓ | — | — | — | — |
-| View applications | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Create user | ✓ | — | — | — | — |
-| View users | ✓ | ✓ | ✓ | ✓ | ✓ |
-| View pipeline runs | ✓ | ✓ | ✓ | ✓ | ✓ |
-| View security findings | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Update finding status | ✓ | ✓ | — | — | — |
-| View SBOMs | ✓ | ✓ | ✓ | ✓ | ✓ |
-| View artifact verifications | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Create release assessment | ✓ | ✓ | ✓ | ✓ | ✓ |
-| View release assessments | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Approve / reject release | ✓ | — | — | ✓ | — |
-| Approve own assessment | — | — | — | — | — |
-| View dashboard | ✓ | ✓ | ✓ | ✓ | ✓ |
-
-> Requester cannot approve their own release assessment regardless of role — separation of duties is enforced in the service layer.
+The release workflow enforces separation of duties: a requester cannot approve their own assessment. Exact endpoint permissions are defined by the backend security configuration and service-layer checks.
 
 ---
 
@@ -515,7 +536,12 @@ cd backend
 ./mvnw clean test
 ```
 
-The test suite runs against a dedicated PostgreSQL database (`supplychain_sentinel_test`). Each test class uses `@Transactional` for automatic rollback. The latest run reports **184 tests, 0 failures**.
+The test suite runs against a dedicated PostgreSQL database (`supplychain_sentinel_test`). Each test class uses `@Transactional` for automatic rollback.
+
+The backend test suite includes integration and unit tests covering
+authentication, RBAC, application inventory, pipeline ingestion,
+security findings, SBOM management, artifact verification, and
+release assurance.
 
 | Test Class | Tests | Coverage |
 |---|---|---|
@@ -538,7 +564,7 @@ cd frontend
 npm run build
 ```
 
-The build runs TypeScript type-checking followed by Vite production bundling. Latest result: **built in ~26s, 0 TypeScript errors**.
+The build runs TypeScript type-checking followed by Vite production bundling.
 
 ---
 
@@ -546,8 +572,8 @@ The build runs TypeScript type-checking followed by Vite production bundling. La
 
 | Guide | Description |
 |---|---|
-| [Jenkins](docs/integrations/jenkins.md) | Complete Jenkinsfile with pipeline ingestion, Trivy, Syft, Cosign, and release gate |
-| [GitHub Actions](docs/integrations/github-actions.md) | Complete workflow YAML with the same coverage |
+| [Jenkins](docs/integrations/jenkins.md) | Example Jenkins integration for pipeline ingestion, Trivy, Syft, Cosign, and release gates |
+| [GitHub Actions](docs/integrations/github-actions.md) | Example workflow for integrating CI evidence with the platform |
 | [Trivy](docs/integrations/trivy.md) | Generating and submitting Trivy JSON vulnerability reports |
 | [SARIF](docs/integrations/sarif.md) | Submitting SARIF reports from CodeQL, Semgrep, and other tools |
 | [Syft](docs/integrations/syft.md) | Generating CycloneDX SBOMs and submitting them |
@@ -590,63 +616,56 @@ The build runs TypeScript type-checking followed by Vite production bundling. La
 
 ## Known Limitations
 
-1. **Cosign TUF transparency log** — Local blob signing and verification were confirmed working (`Verified OK` / `invalid signature` for tampered content). Keyless OIDC verification and Sigstore transparency-log entries require network access to `tuf-repo-cdn.sigstore.dev`, which was unreachable during final validation. The backend API supports and validates KEYLESS verification records submitted by CI pipelines that do have network access.
+1. **Artifact verification trust boundary** — The backend stores
+   verification evidence reported by CI. It does not independently
+   execute Cosign cryptographic verification.
 
-2. **Live CI pipeline execution** — Jenkins and GitHub Actions integration examples are documented and designed against the tested API contract. They were not executed against live CI infrastructure.
+2. **CI integration coverage** — GitHub Actions backend CI, container
+   publishing, keyless Cosign signing, and signature verification
+   have been validated. Full automated ingestion of all pipeline
+   evidence types into the deployed platform remains a separate
+   integration task.
 
-3. **AWS infrastructure** — The application is fully containerized, stateless, and environment-variable-driven for AWS deployment. Terraform infrastructure and EKS deployment are designed but not provisioned.
+3. **Deployment automation** — The application is deployed on AWS EKS.
+   The current deployment process uses an immutable GHCR image digest.
+   Fully automated GitOps-based deployment is not implemented.
 
-4. **Frontend bundle size** — The ECharts charting library adds ~1.4 MB to the JavaScript bundle (472 KB gzip). Code-splitting is a future improvement.
-
-5. **Docker Compose PostgreSQL** — The Compose configuration uses a named volume (`pgdata`). The `docker compose down` command does not remove volumes; `docker compose down -v` does. Do not run the `-v` variant without understanding the data implications.
-
----
-
-## Future Deployment Architecture
-
-The application is designed for this AWS deployment:
-
-```
-GitHub Actions
-    │
-    ├── Build backend Docker image ──► Docker Hub ──► Amazon EKS (pods)
-    │                                                        │
-    └── Build frontend static files ──► Amazon S3 ──► CloudFront OAC ──► Users
-                                                             │
-                                                    Amazon RDS PostgreSQL
-                                                    (private subnet)
-                                                             │
-                                                    AWS Secrets Manager
-                                                    (JWT secret, DB password,
-                                                     ingestion API key)
-```
-
-Infrastructure will be defined in Terraform. The application is stateless, uses environment-variable injection for all secrets, and has health endpoints suitable for EKS liveness and readiness probes.
+4. **Frontend bundle size** — Charting dependencies contribute to
+   the production bundle. Code splitting remains a possible
+   optimization.
 
 ---
 
 ## Database Schema
 
-Managed by Flyway — migrations are append-only and never modified after application.
+Managed by Flyway. Migrations are versioned and applied sequentially; applied migrations should not be modified.
 
 | Migration | Description |
 |---|---|
-| V1 | Users, roles, user_roles — 5 RBAC roles seeded |
-| V2 | Auth schema — refresh_tokens, login tracking |
+| V1 | Initial database schema — users and roles |
+| V2 | Authentication schema — refresh tokens and login tracking |
 | V3 | Application inventory |
-| V4 | Pipeline runs |
-| V4.1 | FK constraint change (CASCADE → RESTRICT) |
+| V4 | Pipeline run tracking |
+| V4.1 | Pipeline run foreign-key constraint update |
 | V5 | Security findings and scan records |
-| V6 | Scan-to-finding junction table |
-| V7 | SBOM documents, components, artifact verifications |
-| V8 | Release assessments, approvals, audit events |
+| V6 | Security scan-to-finding relationships |
+| V7 | SBOM documents, components, and artifact verification |
+| V8 | Release assessments, approvals, and audit events |
+| V9 | Deployment tracking |
+| V10 | Security scan execution status |
+| V11 | Pipeline run uniqueness scoped to application |
+| V12 | Security scan idempotency |
+| V13 | Artifact verification idempotency |
+| V14 | Release gate idempotency |
+
+The deployed PostgreSQL database has successfully applied migrations through **V14**.
 
 ---
 
 ## Project Structure
 
 ```
-kiro_ai/
+SupplyChain-Sentinel/
 ├── docker-compose.yml          # Full-stack orchestration
 ├── .env.example                # Root env vars for Docker Compose
 ├── .gitignore
@@ -674,9 +693,9 @@ kiro_ai/
 │       │       ├── application-dev.yml
 │       │       ├── application-docker.yml
 │       │       ├── application-prod.yml
-│       │       └── db/migration/   # V1–V8 Flyway scripts
+│       │       └── db/migration/   # V1–V14 Flyway scripts
 │       └── test/
-│           └── java/               # 184 integration tests
+│           └── java/
 ├── frontend/
 │   ├── package.json            # React 19, Vite 6, ECharts, Axios
 │   ├── Dockerfile              # Multi-stage: Node build → Nginx serve
@@ -706,15 +725,23 @@ kiro_ai/
 
 ## What This Project Demonstrates
 
-SupplyChain Sentinel is a portfolio project demonstrating practical **DevSecOps engineering** across the full stack:
+SupplyChain Sentinel demonstrates practical DevSecOps engineering
+across application development, security integration, and cloud deployment.
 
-- **Backend architecture** — Spring Boot 3.5, Spring Security, JWT with refresh-token rotation, JPA/Flyway, deterministic business logic
-- **Security design** — RBAC with five roles, separation of duties, constant-time API key comparison, in-memory token storage, audit trail
-- **CI/CD integration** — Real Trivy, Syft, and Cosign workflows with an ingestion API designed for Jenkins and GitHub Actions
-- **Supply-chain security** — SBOM management, artifact integrity tracking, and release assurance gating
-- **Frontend engineering** — React 19 with TypeScript, Tailwind CSS, ECharts, Axios with automatic token refresh, and role-based UI
-- **DevOps practices** — Docker Compose, multi-stage Dockerfiles, Nginx proxying, Flyway migrations, health probes, graceful shutdown
-- **Cloud readiness** — Stateless backend, externalized configuration, containerized deployment ready for EKS + RDS
+- **Backend engineering** — Java 21, Spring Boot 4.2.0, Spring Security,
+  JWT authentication, JPA, Flyway, and modular-monolith architecture.
+- **Security engineering** — RBAC, separation of duties, API key
+  authentication, audit logging, and release-risk evaluation.
+- **Software supply-chain security** — CycloneDX SBOM ingestion,
+  component inventory, artifact digest tracking, and Cosign evidence.
+- **CI/CD security** — GitHub Actions, Trivy scanning, GHCR image
+  publishing, Gitleaks secret scanning, and Cosign keyless signing.
+- **Frontend engineering** — React 19, TypeScript, Vite, Tailwind CSS,
+  ECharts, and role-based interfaces.
+- **Cloud infrastructure** — Terraform-provisioned AWS infrastructure,
+  Amazon EKS, RDS PostgreSQL, private S3, CloudFront, and Secrets Manager.
+- **Kubernetes operations** — Immutable image deployment, health probes,
+  readiness checks, and runtime secret injection.
 
 ---
 
