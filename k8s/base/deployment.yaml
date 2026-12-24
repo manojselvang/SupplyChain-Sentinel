@@ -35,7 +35,7 @@ spec:
 
       containers:
         - name: backend
-          image: manojselvang/supplychain-sentinel-backend:v1.0.0@sha256:38b3458180248108e04ae5f82ad0027cad21cfb7284eb0e0b928fea71551406d
+          image: ghcr.io/manojselvang/supplychain-sentinel-backend@sha256:6157660e58fe325a58ddcca0e5f6ad785a501f5591dd0fa020396066bb23f798
           imagePullPolicy: IfNotPresent
 
           ports:
