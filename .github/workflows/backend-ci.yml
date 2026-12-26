@@ -26,6 +26,11 @@ jobs:
     name: Build and test backend
     runs-on: ubuntu-latest
 
+    outputs:
+      pipeline_run_id: ${{ steps.register-pipeline.outputs.pipeline_run_id }}
+      pipeline_started_at: ${{ steps.register-pipeline.outputs.pipeline_started_at }}
+      pipeline_external_run_id: ${{ steps.register-pipeline.outputs.pipeline_external_run_id }}
+
     services:
       postgres:
         image: postgres:17
@@ -74,7 +79,20 @@ jobs:
       - name: Run tests
         run: ./mvnw --batch-mode --no-transfer-progress clean verify
 
-      - name: Scan backend dependencies with Trivy
+      - name: Generate Trivy JSON report
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: backend
+          version: v0.76.1
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          format: json
+          output: backend/trivy-report.json
+          exit-code: '0'
+
+      - name: Enforce Trivy vulnerability gate
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
@@ -86,11 +104,66 @@ jobs:
           format: table
           exit-code: '1'
 
-      - name: Upload backend JAR
+      - name: Register pipeline run in SupplyChain Sentinel
+        id: register-pipeline
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          SCS_URL: ${{ vars.SCS_URL }}
+          SCS_APP_KEY: ${{ vars.SCS_APP_KEY }}
+          SCS_INGESTION_KEY: ${{ secrets.SCS_INGESTION_KEY }}
+        run: |
+          STARTED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          EXTERNAL_RUN_ID="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+          jq -n \
+            --arg applicationKey "$SCS_APP_KEY" \
+            --arg provider "GITHUB_ACTIONS" \
+            --arg externalRunId "$EXTERNAL_RUN_ID" \
+            --arg workflowName "$GITHUB_WORKFLOW" \
+            --arg repositoryUrl "https://github.com/$GITHUB_REPOSITORY" \
+            --arg branchName "$GITHUB_REF_NAME" \
+            --arg commitSha "$GITHUB_SHA" \
+            --arg triggerEvent "$GITHUB_EVENT_NAME" \
+            --arg startedAt "$STARTED_AT" \
+            --argjson runNumber "$GITHUB_RUN_NUMBER" \
+            '{
+              applicationKey: $applicationKey,
+              provider: $provider,
+              externalRunId: $externalRunId,
+              workflowName: $workflowName,
+              repositoryUrl: $repositoryUrl,
+              branchName: $branchName,
+              commitSha: $commitSha,
+              runNumber: $runNumber,
+              triggerEvent: $triggerEvent,
+              status: "RUNNING",
+              startedAt: $startedAt
+            }' > pipeline-run.json
+
+          curl --fail-with-body --silent --show-error \
+            -X POST "$SCS_URL/api/v1/integrations/pipeline-runs" \
+            -H "Content-Type: application/json" \
+            -H "X-CI-INGESTION-KEY: $SCS_INGESTION_KEY" \
+            --data-binary @pipeline-run.json \
+            -o pipeline-response.json
+
+          PIPELINE_RUN_ID=$(jq -er '.id' pipeline-response.json)
+
+          echo "pipeline_started_at=$STARTED_AT" >> "$GITHUB_OUTPUT"
+          echo "pipeline_external_run_id=$EXTERNAL_RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "pipeline_run_id=$PIPELINE_RUN_ID" >> "$GITHUB_OUTPUT"
+
+          echo "Registered pipeline run: $PIPELINE_RUN_ID"
+
+      - name: Upload backend build and Trivy report
         uses: actions/upload-artifact@v7
         with:
           name: supplychain-sentinel-backend
-          path: backend/target/*.jar
+          path: |
+            backend/target/*.jar
+            backend/trivy-report.json
           if-no-files-found: error
           retention-days: 14
 
@@ -109,12 +182,24 @@ jobs:
 
     env:
       IMAGE_NAME: ghcr.io/manojselvang/supplychain-sentinel-backend
+      PIPELINE_RUN_ID: ${{ needs.build-and-test.outputs.pipeline_run_id }}
+      PIPELINE_STARTED_AT: ${{ needs.build-and-test.outputs.pipeline_started_at }}
+      PIPELINE_EXTERNAL_RUN_ID: ${{ needs.build-and-test.outputs.pipeline_external_run_id }}
+      SCS_URL: ${{ vars.SCS_URL }}
+      SCS_APP_KEY: ${{ vars.SCS_APP_KEY }}
+      SCS_INGESTION_KEY: ${{ secrets.SCS_INGESTION_KEY }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - name: Download backend build and Trivy report
+        uses: actions/download-artifact@v7
+        with:
+          name: supplychain-sentinel-backend
+          path: downloaded-artifacts
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@v4.1.4
@@ -149,6 +234,81 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
+      - name: Install Syft
+        id: install-syft
+        uses: anchore/sbom-action/download-syft@v0.24.3
+        with:
+          syft-version: v1.57.2
+
+      - name: Generate CycloneDX SBOM for published image
+        env:
+          IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          "${{ steps.install-syft.outputs.cmd }}" scan \
+            "registry:${IMAGE_NAME}@${IMAGE_DIGEST}" \
+            -o cyclonedx-json=sbom.cdx.json
+
+          test -s sbom.cdx.json
+
+          jq -e \
+            '.bomFormat == "CycloneDX" and (.components | type == "array")' \
+            sbom.cdx.json
+
+      - name: Submit SBOM to SupplyChain Sentinel
+        env:
+          IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          ARTIFACT_DIGEST="${IMAGE_DIGEST#sha256:}"
+
+          jq -n \
+            --arg applicationKey "$SCS_APP_KEY" \
+            --arg pipelineRunId "$PIPELINE_RUN_ID" \
+            --arg artifactDigest "$ARTIFACT_DIGEST" \
+            --slurpfile sbom sbom.cdx.json \
+            '{
+              applicationKey: $applicationKey,
+              pipelineRunId: $pipelineRunId,
+              artifactDigest: $artifactDigest,
+              sbom: $sbom[0]
+            }' > sbom-ingestion.json
+
+          curl --fail-with-body --silent --show-error \
+            -X POST "$SCS_URL/api/v1/integrations/sboms" \
+            -H "Content-Type: application/json" \
+            -H "X-CI-INGESTION-KEY: $SCS_INGESTION_KEY" \
+            --data-binary @sbom-ingestion.json
+
+      - name: Submit Trivy scan evidence to SupplyChain Sentinel
+        run: |
+          SCAN_TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+          test -s downloaded-artifacts/trivy-report.json
+
+          jq -n \
+            --arg applicationKey "$SCS_APP_KEY" \
+            --arg pipelineRunId "$PIPELINE_RUN_ID" \
+            --arg scanner "Trivy" \
+            --arg externalScanId "${PIPELINE_EXTERNAL_RUN_ID}-trivy" \
+            --arg reportFormat "TRIVY_JSON" \
+            --arg scanTimestamp "$SCAN_TIMESTAMP" \
+            --slurpfile report downloaded-artifacts/trivy-report.json \
+            '{
+              applicationKey: $applicationKey,
+              pipelineRunId: $pipelineRunId,
+              scanner: $scanner,
+              externalScanId: $externalScanId,
+              reportFormat: $reportFormat,
+              scanStatus: "SUCCEEDED",
+              scanTimestamp: $scanTimestamp,
+              report: $report[0]
+            }' > trivy-ingestion.json
+
+          curl --fail-with-body --silent --show-error \
+            -X POST "$SCS_URL/api/v1/integrations/security-scans" \
+            -H "Content-Type: application/json" \
+            -H "X-CI-INGESTION-KEY: $SCS_INGESTION_KEY" \
+            --data-binary @trivy-ingestion.json
+
       - name: Sign image with Cosign keyless signing
         env:
           IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
@@ -162,4 +322,49 @@ jobs:
           cosign verify \
             --certificate-identity "https://github.com/manojselvang/SupplyChain-Sentinel/.github/workflows/backend-ci.yml@refs/heads/main" \
             --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-            "${IMAGE_NAME}@${IMAGE_DIGEST}"
+            "${IMAGE_NAME}@${IMAGE_DIGEST}" \
+            > cosign-verification.json
+
+          test -s cosign-verification.json
+          jq -e 'length > 0' cosign-verification.json
+
+      - name: Submit Cosign verification evidence to SupplyChain Sentinel
+        env:
+          IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          ARTIFACT_DIGEST="${IMAGE_DIGEST#sha256:}"
+          VERIFIED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+          jq -n \
+            --arg applicationKey "$SCS_APP_KEY" \
+            --arg pipelineRunId "$PIPELINE_RUN_ID" \
+            --arg externalVerificationId "${PIPELINE_EXTERNAL_RUN_ID}-cosign" \
+            --arg artifactReference "${IMAGE_NAME}@${IMAGE_DIGEST}" \
+            --arg artifactDigest "$ARTIFACT_DIGEST" \
+            --arg verificationMode "KEYLESS" \
+            --arg verificationStatus "VERIFIED" \
+            --arg signerIdentity "https://github.com/manojselvang/SupplyChain-Sentinel/.github/workflows/backend-ci.yml@refs/heads/main" \
+            --arg oidcIssuer "https://token.actions.githubusercontent.com" \
+            --arg cosignVersion "v3.1.6" \
+            --arg verifiedAt "$VERIFIED_AT" \
+            --slurpfile evidence cosign-verification.json \
+            '{
+              applicationKey: $applicationKey,
+              pipelineRunId: $pipelineRunId,
+              externalVerificationId: $externalVerificationId,
+              artifactReference: $artifactReference,
+              artifactDigest: $artifactDigest,
+              verificationMode: $verificationMode,
+              verificationStatus: $verificationStatus,
+              signerIdentity: $signerIdentity,
+              oidcIssuer: $oidcIssuer,
+              cosignVersion: $cosignVersion,
+              verifiedAt: $verifiedAt,
+              verificationEvidence: $evidence
+            }' > cosign-ingestion.json
+
+          curl --fail-with-body --silent --show-error \
+            -X POST "$SCS_URL/api/v1/integrations/artifact-verifications" \
+            -H "Content-Type: application/json" \
+            -H "X-CI-INGESTION-KEY: $SCS_INGESTION_KEY" \
+            --data-binary @cosign-ingestion.json
