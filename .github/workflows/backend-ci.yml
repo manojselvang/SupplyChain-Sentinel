@@ -76,34 +76,6 @@ jobs:
       - name: Make Maven wrapper executable
         run: chmod +x mvnw
 
-      - name: Run tests
-        run: ./mvnw --batch-mode --no-transfer-progress clean verify
-
-      - name: Generate Trivy JSON report
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          scan-type: fs
-          scan-ref: backend
-          version: v0.76.1
-          scanners: vuln
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          format: json
-          output: backend/trivy-report.json
-          exit-code: '0'
-
-      - name: Enforce Trivy vulnerability gate
-        uses: aquasecurity/trivy-action@v0.36.0
-        with:
-          scan-type: fs
-          scan-ref: backend
-          version: v0.76.1
-          scanners: vuln
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          format: table
-          exit-code: '1'
-
       - name: Register pipeline run in SupplyChain Sentinel
         id: register-pipeline
         if: >-
@@ -156,6 +128,83 @@ jobs:
           echo "pipeline_run_id=$PIPELINE_RUN_ID" >> "$GITHUB_OUTPUT"
 
           echo "Registered pipeline run: $PIPELINE_RUN_ID"
+
+      - name: Run tests
+        run: ./mvnw --batch-mode --no-transfer-progress clean verify
+
+      - name: Generate Trivy JSON report
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: backend
+          version: v0.76.1
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          format: json
+          output: backend/trivy-report.json
+          exit-code: '0'
+
+      - name: Enforce Trivy vulnerability gate
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: backend
+          version: v0.76.1
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          format: table
+          exit-code: '1'
+
+      - name: Mark pipeline FAILED when build or security gate fails
+        if: failure()
+        env:
+          SCS_URL: ${{ vars.SCS_URL }}
+          SCS_APP_KEY: ${{ vars.SCS_APP_KEY }}
+          SCS_INGESTION_KEY: ${{ secrets.SCS_INGESTION_KEY }}
+          PIPELINE_RUN_ID: ${{ steps.register-pipeline.outputs.pipeline_run_id }}
+          PIPELINE_STARTED_AT: ${{ steps.register-pipeline.outputs.pipeline_started_at }}
+          PIPELINE_EXTERNAL_RUN_ID: ${{ steps.register-pipeline.outputs.pipeline_external_run_id }}
+        run: |
+          if [ -z "$PIPELINE_RUN_ID" ]; then
+            echo "No pipeline was registered; nothing to finalize."
+            exit 0
+          fi
+          COMPLETED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          jq -n \
+            --arg applicationKey "$SCS_APP_KEY" \
+            --arg provider "GITHUB_ACTIONS" \
+            --arg externalRunId "$PIPELINE_EXTERNAL_RUN_ID" \
+            --arg workflowName "$GITHUB_WORKFLOW" \
+            --arg repositoryUrl "https://github.com/$GITHUB_REPOSITORY" \
+            --arg branchName "$GITHUB_REF_NAME" \
+            --arg commitSha "$GITHUB_SHA" \
+            --arg triggerEvent "$GITHUB_EVENT_NAME" \
+            --arg startedAt "$PIPELINE_STARTED_AT" \
+            --arg completedAt "$COMPLETED_AT" \
+            --argjson runNumber "$GITHUB_RUN_NUMBER" \
+            '{
+              applicationKey: $applicationKey,
+              provider: $provider,
+              externalRunId: $externalRunId,
+              workflowName: $workflowName,
+              repositoryUrl: $repositoryUrl,
+              branchName: $branchName,
+              commitSha: $commitSha,
+              runNumber: $runNumber,
+              triggerEvent: $triggerEvent,
+              status: "FAILED",
+              startedAt: $startedAt,
+              completedAt: $completedAt
+            }' > pipeline-finalize.json
+          curl --fail-with-body --silent --show-error \
+            -X POST "$SCS_URL/api/v1/integrations/pipeline-runs" \
+            -H "Content-Type: application/json" \
+            -H "X-CI-INGESTION-KEY: $SCS_INGESTION_KEY" \
+            --data-binary @pipeline-finalize.json \
+            -o pipeline-finalize-response.json
+          echo "Pipeline marked FAILED."
 
       - name: Upload backend build and Trivy report
         uses: actions/upload-artifact@v7
@@ -368,3 +417,91 @@ jobs:
             -H "Content-Type: application/json" \
             -H "X-CI-INGESTION-KEY: $SCS_INGESTION_KEY" \
             --data-binary @cosign-ingestion.json
+
+      - name: Finalize pipeline run in SupplyChain Sentinel
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          if [ -z "$PIPELINE_RUN_ID" ]; then
+            echo "::error::Pipeline UUID is missing; cannot finalize the run."
+            exit 1
+          fi
+          COMPLETED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          if [ "$JOB_STATUS" = "success" ]; then
+            PIPELINE_STATUS="SUCCESS"
+          else
+            PIPELINE_STATUS="FAILED"
+          fi
+          ARTIFACT_DIGEST="${IMAGE_DIGEST#sha256:}"
+          jq -n \
+            --arg applicationKey "$SCS_APP_KEY" \
+            --arg provider "GITHUB_ACTIONS" \
+            --arg externalRunId "$PIPELINE_EXTERNAL_RUN_ID" \
+            --arg workflowName "$GITHUB_WORKFLOW" \
+            --arg repositoryUrl "https://github.com/$GITHUB_REPOSITORY" \
+            --arg branchName "$GITHUB_REF_NAME" \
+            --arg commitSha "$GITHUB_SHA" \
+            --arg triggerEvent "$GITHUB_EVENT_NAME" \
+            --arg startedAt "$PIPELINE_STARTED_AT" \
+            --arg completedAt "$COMPLETED_AT" \
+            --arg status "$PIPELINE_STATUS" \
+            --arg artifactName "$IMAGE_NAME" \
+            --arg artifactVersion "$GITHUB_SHA" \
+            --arg artifactDigest "$ARTIFACT_DIGEST" \
+            --argjson runNumber "$GITHUB_RUN_NUMBER" \
+            '{
+              applicationKey: $applicationKey,
+              provider: $provider,
+              externalRunId: $externalRunId,
+              workflowName: $workflowName,
+              repositoryUrl: $repositoryUrl,
+              branchName: $branchName,
+              commitSha: $commitSha,
+              runNumber: $runNumber,
+              triggerEvent: $triggerEvent,
+              status: $status,
+              startedAt: $startedAt,
+              completedAt: $completedAt
+            }
+            + (if $artifactDigest != "" then {
+                artifactName: $artifactName,
+                artifactVersion: $artifactVersion,
+                artifactDigest: $artifactDigest
+              } else {} end)' > pipeline-finalize.json
+          curl --fail-with-body --silent --show-error \
+            -X POST "$SCS_URL/api/v1/integrations/pipeline-runs" \
+            -H "Content-Type: application/json" \
+            -H "X-CI-INGESTION-KEY: $SCS_INGESTION_KEY" \
+            --data-binary @pipeline-finalize.json \
+            -o pipeline-finalize-response.json
+          echo "Pipeline finalization response:"
+          jq '{id, status, artifactName, artifactVersion, artifactDigest}' pipeline-finalize-response.json
+
+      - name: Evaluate release gate in SupplyChain Sentinel
+        if: success()
+        run: |
+          jq -n \
+            --arg applicationKey "$SCS_APP_KEY" \
+            --arg pipelineRunId "$PIPELINE_RUN_ID" \
+            --arg externalEvaluationId "${PIPELINE_EXTERNAL_RUN_ID}-release-gate" \
+            '{
+              applicationKey: $applicationKey,
+              pipelineRunId: $pipelineRunId,
+              externalEvaluationId: $externalEvaluationId
+            }' > release-gate-request.json
+          curl --fail-with-body --silent --show-error \
+            -X POST "$SCS_URL/api/v1/integrations/release-gates/evaluate" \
+            -H "Content-Type: application/json" \
+            -H "X-CI-INGESTION-KEY: $SCS_INGESTION_KEY" \
+            --data-binary @release-gate-request.json \
+            -o release-gate-response.json
+          echo "Release gate decision:"
+          jq '{assessmentId, decision, riskScore, hardBlockReasons, summary}' release-gate-response.json
+          DECISION=$(jq -er '.decision' release-gate-response.json)
+          if [ "$DECISION" = "BLOCK" ]; then
+            echo "::error::SupplyChain Sentinel release gate BLOCKED this release."
+            exit 1
+          fi
+          echo "Release gate decision: $DECISION"
