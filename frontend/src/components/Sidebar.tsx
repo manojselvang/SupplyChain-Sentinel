@@ -1,4 +1,5 @@
 import { NavLink } from 'react-router-dom'
+import { useAuth } from '../context/useAuth'
 
 interface NavItem {
   to: string
@@ -110,6 +111,12 @@ const navItems: NavItem[] = [
 ]
 
 export default function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { hasRole } = useAuth()
+
+  const visibleNavItems = navItems.filter(
+    item => item.to !== '/audit-logs' || hasRole('ADMIN')
+  )
+
   return (
     <>
       {/* Mobile backdrop */}
@@ -137,7 +144,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
 
         {/* Navigation */}
         <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-1">
-          {navItems.map((item) => (
+          {visibleNavItems.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}

@@ -1,5 +1,6 @@
 package com.supplychainsentinel;
 
+
 import tools.jackson.databind.ObjectMapper;
 import com.supplychainsentinel.entity.*;
 import com.supplychainsentinel.repository.*;
@@ -14,6 +15,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.annotation.Transactional;
+import com.supplychainsentinel.service.AuditService;
 
 import java.time.Instant;
 import java.util.Map;
@@ -43,6 +45,7 @@ class ReleaseAssessmentIntegrationTest {
     @Autowired private SecurityFindingRepository findingRepository;
     @Autowired private SbomDocumentRepository sbomRepository;
     @Autowired private ArtifactVerificationRepository verificationRepository;
+    @Autowired private AuditService auditService;
 
     private static final String TEST_PASSWORD = "TestPass123!";
     private static final String INGESTION_KEY = "test-ingestion-key-for-ci-pipeline-integration";
@@ -459,6 +462,30 @@ void blockedWhenSecurityScanHasNoArtifactDigest() throws Exception {
     // ── Read endpoints ────────────────────────────────────────
 
     @Test
+    void adminCanReadGlobalAuditLogs() throws Exception {
+        mockMvc.perform(get("/api/v1/audit-logs")
+                .header("Authorization", "Bearer " + adminToken))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.content").isArray())
+            .andExpect(jsonPath("$.number").value(0))
+            .andExpect(jsonPath("$.size").value(20));
+    }
+
+    @Test
+    void developerCannotReadGlobalAuditLogs() throws Exception {
+        mockMvc.perform(get("/api/v1/audit-logs")
+                .header("Authorization", "Bearer " + devToken))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void unauthenticatedUserCannotReadGlobalAuditLogs() throws Exception {
+        mockMvc.perform(get("/api/v1/audit-logs"))
+            .andExpect(status().isUnauthorized());
+    }
+
+
+    @Test
     void allRolesCanReadAssessments() throws Exception {
         seedPassEvidence();
         createAssessmentAndGetId(adminToken);
@@ -719,6 +746,24 @@ void blockedWhenSecurityScanHasNoArtifactDigest() throws Exception {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.totalReleaseAssessments").value(0))
             .andExpect(jsonPath("$.recentReleaseAssessments.length()").value(0));
+    }
+
+    @Test
+    void globalAuditLogsReturnRecordedEvents() throws Exception {
+        auditService.record(
+            adminUserId,
+            "USER",
+            "TEST_AUDIT_EVENT",
+            "test_entity",
+            UUID.randomUUID(),
+            Map.of("source", "integration-test")
+        );
+
+        mockMvc.perform(get("/api/v1/audit-logs")
+                .header("Authorization", "Bearer " + adminToken))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.content[0].action").value("TEST_AUDIT_EVENT"))
+            .andExpect(jsonPath("$.content[0].actorRole").value("USER"));
     }
 
     // ── Helpers ────────────────────────────────────────────────
