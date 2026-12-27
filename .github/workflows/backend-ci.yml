@@ -283,6 +283,19 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
+      - name: Generate Trivy image scan report
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.IMAGE_NAME }}@${{ steps.push.outputs.digest }}
+          version: v0.76.1
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          format: json
+          output: trivy-image-report.json
+          exit-code: '0'
+
       - name: Install Syft
         id: install-syft
         uses: anchore/sbom-action/download-syft@v0.24.3
@@ -357,6 +370,42 @@ jobs:
             -H "Content-Type: application/json" \
             -H "X-CI-INGESTION-KEY: $SCS_INGESTION_KEY" \
             --data-binary @trivy-ingestion.json
+
+      - name: Submit Trivy image scan evidence to SupplyChain Sentinel
+        env:
+          IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          ARTIFACT_DIGEST="${IMAGE_DIGEST#sha256:}"
+          SCAN_TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+          test -s trivy-image-report.json
+
+          jq -n \
+            --arg applicationKey "$SCS_APP_KEY" \
+            --arg pipelineRunId "$PIPELINE_RUN_ID" \
+            --arg scanner "Trivy" \
+            --arg externalScanId "${PIPELINE_EXTERNAL_RUN_ID}-trivy-image" \
+            --arg reportFormat "TRIVY_JSON" \
+            --arg artifactDigest "$ARTIFACT_DIGEST" \
+            --arg scanTimestamp "$SCAN_TIMESTAMP" \
+            --slurpfile report trivy-image-report.json \
+            '{
+              applicationKey: $applicationKey,
+              pipelineRunId: $pipelineRunId,
+              scanner: $scanner,
+              externalScanId: $externalScanId,
+              reportFormat: $reportFormat,
+              artifactDigest: $artifactDigest,
+              scanStatus: "SUCCEEDED",
+              scanTimestamp: $scanTimestamp,
+              report: $report[0]
+            }' > trivy-image-ingestion.json
+
+          curl --fail-with-body --silent --show-error \
+            -X POST "$SCS_URL/api/v1/integrations/security-scans" \
+            -H "Content-Type: application/json" \
+            -H "X-CI-INGESTION-KEY: $SCS_INGESTION_KEY" \
+            --data-binary @trivy-image-ingestion.json
 
       - name: Sign image with Cosign keyless signing
         env:
