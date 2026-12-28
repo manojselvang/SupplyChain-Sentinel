@@ -58,6 +58,7 @@ Organizations integrate multiple security scanners into CI/CD pipelines, but the
 | Artifact Integrity | Record CI-reported Cosign verification results with digest association |
 | Release Assurance | Deterministic PASS/WARN/BLOCK with approval workflow and audit trail |
 | Executive Dashboard | Real-time metrics derived entirely from PostgreSQL |
+| Audit Logs | ADMIN-only global audit history with pagination and CSV export |
 
 ### Who Uses It
 
@@ -117,9 +118,15 @@ Organizations integrate multiple security scanners into CI/CD pipelines, but the
 - PASS / WARN / BLOCK decisions with full explanation
 - Mandatory hard-block conditions (missing SBOM, failed Cosign, active CRITICAL vulns, etc.)
 - Approval workflow with separation of duties (requester cannot approve own release)
-- CI release gate endpoint for automated pipeline integration
+- CI release gate evaluation integrated into the validated GitHub Actions workflow
 - Immutable assessment records — reassessments create new records
-- Complete audit trail for every action
+- Audit events recorded for key platform actions, including release approvals and CI gate evaluations
+
+### Audit Logs
+- Global audit event viewer restricted to ADMIN users
+- Records actor, role, action, entity, event details and timestamp
+- Paginated audit history with refresh and CSV export of the currently loaded page
+- Frontend navigation and backend API protected by role-based authorization
 
 ---
 
@@ -140,7 +147,8 @@ flowchart TD
     Cosign -->|POST /integrations/artifact-verifications| API
     SARIF -->|POST /integrations/security-scans| API
     CI -->|POST /integrations/pipeline-runs| API
-    CI -.->|Optional integration: POST /integrations/release-gates/evaluate| API
+    CI -->|POST /integrations/release-gates/evaluate| API
+    CI -->|Finalize pipeline run with artifact digest| API
 
     subgraph Backend [Spring Boot Backend]
         API[Ingestion API\nX-CI-INGESTION-KEY] --> Engine[Release Risk Engine\nSCS-RELEASE-POLICY-V1]
@@ -222,7 +230,7 @@ flowchart TD
 | Technology | Version | Purpose |
 |---|---|---|
 | Java | 21 | Runtime |
-| Spring Boot | 4.2.0 | Application framework |
+| Spring Boot | 4.2.1 | Application framework |
 | Spring Security | Managed by Spring Boot | Authentication, RBAC, stateless JWT |
 | Spring Data JPA | Managed by Spring Boot | ORM and repository layer |
 | Hibernate | Managed by Spring Boot | JPA implementation |
@@ -242,7 +250,7 @@ flowchart TD
 | Syft | CycloneDX SBOM generation |
 | Cosign | Artifact signing and verification |
 | SARIF-compatible tools | CodeQL, Semgrep, ESLint — static analysis |
-| Gitleaks | Secret scanning (documented, ingestion via SARIF) |
+| Gitleaks | Secret scanning in GitHub Actions |
 
 ### Containerization
 | Technology | Purpose |
@@ -259,7 +267,7 @@ flowchart TD
 | Amazon S3 + CloudFront | Frontend static hosting with OAC |
 | AWS Secrets Manager | Runtime secret injection |
 | Terraform | Infrastructure provisioning |
-| GitHub Actions | Backend build, tests, Trivy scan, GHCR publishing, and Cosign signing/verification |
+| GitHub Actions | Backend build and tests, Trivy filesystem/image scans, evidence submission, GHCR publishing, Cosign signing/verification, pipeline finalization, and release-gate evaluation |
 
 ---
 
@@ -274,22 +282,22 @@ flowchart TD
 | 5 | CI/CD Integration — Jenkins + GitHub Actions pipeline ingestion | ✅ Complete |
 | 6 | Security Findings — Trivy/SARIF ingestion, deduplication, scan traceability | ✅ Complete |
 | 7 | SBOM and Artifact Integrity — Syft/CycloneDX SBOM, Cosign evidence | ✅ Implemented |
-| 8 | Release Assurance — Risk scoring, release gates, approvals, audit trail | ✅ Implemented |
+| 8 | Release Assurance — Risk scoring, release gates, approvals, audit trail, and global Audit Logs | ✅ Implemented |
 
 ---
 
 ## Screenshots
 
-The project currently includes a GitHub Pull Request screenshot
-demonstrating the CI validation workflow.
+The screenshots below show CI validation, vulnerability-gate enforcement,
+release-risk evaluation, and an approved release decision.
 
 ![GitHub Pull Request CI validation](Project%20Screenshots/GitHub%20Pull%20Request%20sample%20for%20test%20running.png)
 
-Additional application screenshots covering the dashboard, application
-inventory, SBOM management, artifact verification, and release
-assessments will be added as the project documentation evolves.
+![Trivy vulnerability gate](Project%20Screenshots/Backend%20CI%20build%20stopped%20-%20Critical%20vulnerability%20found%20by%20trivy.png)
 
-Additional application screenshots can be added here as they become available.
+![Release risk assessment](Project%20Screenshots/Risk%20Score%20based%20release%20approval%20process.png)
+
+![Approved release decision](Project%20Screenshots/Approved%20Application%20release%20-%20Ready%20for%20Deployment%20.png)
 
 ---
 
@@ -447,14 +455,14 @@ A typical end-to-end workflow:
 2. **Register an application** — Applications → Register Application. Set criticality, owners, hosting environment.
 3. **Review the dashboard** — the Overview page shows real-time metrics from the database.
 4. **Configure CI/CD** — add the `CI_INGESTION_API_KEY` as a secret in Jenkins or GitHub Actions.
-5. **Submit CI evidence** — use the integration endpoints to submit pipeline metadata, security scans, SBOMs, and CI-reported Cosign verification results. The currently validated GitHub Actions workflow builds, tests, scans, publishes, signs, and verifies the backend image; full evidence submission is not yet automated in that workflow.
+5. **Submit CI evidence** — the validated GitHub Actions workflow builds and tests the backend, runs Trivy scans, publishes the immutable GHCR image, generates and submits the Syft SBOM, submits Trivy scan and Cosign verification evidence, finalizes the pipeline run, and evaluates the release gate.
 6. **Review findings** — Security Findings page shows normalized, deduplicated vulnerabilities from Trivy/SARIF.
 7. **Inspect the SBOM** — SBOM Management shows component inventory with version, PURL and license data.
 8. **Check artifact integrity** — Artifact Integrity page shows the CI-reported Cosign verification result.
 9. **Create a release assessment** — Release Management → New Assessment. The risk engine evaluates all evidence.
 10. **Review the PASS/WARN/BLOCK decision** — the assessment detail shows risk score, score breakdown, hard-block reasons, and evidence snapshot.
 11. **Approve or reject** — Release Managers and Admins can approve PASS/WARN assessments. BLOCK assessments require new evidence and a new assessment.
-12. **Inspect the audit trail** — every action (assessment creation, approval, CI gate evaluation) is recorded in an append-only audit log visible on the assessment detail page.
+12. **Inspect audit history** — administrators can use the global Audit Logs page to review paginated events, inspect event details, and export the currently loaded page as CSV. Relevant audit events are also associated with release activity.
 
 ---
 
@@ -462,7 +470,7 @@ A typical end-to-end workflow:
 
 The application defines four roles: `REQUESTOR`, `ASSESSOR`, `APPROVER`, and `ADMIN`. Authorization is enforced by the Spring Security backend, not only by frontend visibility.
 
-The release workflow enforces separation of duties: a requester cannot approve their own assessment. Exact endpoint permissions are defined by the backend security configuration and service-layer checks.
+The release workflow enforces separation of duties: a requester cannot approve their own assessment. Global audit-log access is restricted to the `ADMIN` role. Exact endpoint permissions are defined by the backend security configuration and service-layer checks.
 
 ---
 
@@ -538,24 +546,8 @@ cd backend
 
 The test suite runs against a dedicated PostgreSQL database (`supplychain_sentinel_test`). Each test class uses `@Transactional` for automatic rollback.
 
-The backend test suite includes integration and unit tests covering
-authentication, RBAC, application inventory, pipeline ingestion,
-security findings, SBOM management, artifact verification, and
-release assurance.
+The latest verified backend test run completed with **305 tests passed, 0 failures, 0 errors, and 0 skipped**. Coverage includes authentication, RBAC, application inventory, pipeline ingestion, security findings, SBOM management, artifact verification, release assurance, and audit-log access.
 
-| Test Class | Tests | Coverage |
-|---|---|---|
-| `ReleaseAssessmentIntegrationTest` | 32 | Scoring, hard gates, approvals, CI gate, audit |
-| `SbomIntegrationTest` | 34 | CycloneDX ingestion, components, verification, dedup |
-| `ApplicationIntegrationTest` | 26 | CRUD, search, filters, RBAC |
-| `AuthIntegrationTest` | 23 | JWT, refresh rotation, RBAC enforcement |
-| `SecurityFindingIntegrationTest` | 21 | Trivy/SARIF ingestion, dedup, status updates |
-| `DashboardIntegrationTest` | 13 | Metric accuracy across all modules |
-| `PipelineRunIntegrationTest` | 19 | Ingestion, idempotency, filtering |
-| `ScanTraceabilityIntegrationTest` | 7 | Scan-to-finding junction table |
-| `IngestionKeyFilterTest` | 7 | API key validation, 503 misconfiguration |
-| `HealthControllerTest` | 1 | Health endpoint |
-| `SupplyChainSentinelApplicationTests` | 1 | Spring context loads with all modules |
 
 ### Frontend
 
@@ -601,6 +593,7 @@ The build runs TypeScript type-checking followed by Vite production bundling.
 | Artifact Verifications | `/api/v1/artifact-verifications` | JWT |
 | Release Assessments | `/api/v1/release-assessments` | JWT |
 | Dashboard | `/api/v1/dashboard` | JWT |
+| Audit Logs | `/api/v1/audit-logs` | ADMIN JWT |
 | Ingestion (pipeline) | `/api/v1/integrations/pipeline-runs` | `X-CI-INGESTION-KEY` |
 | Ingestion (scan) | `/api/v1/integrations/security-scans` | `X-CI-INGESTION-KEY` |
 | Ingestion (SBOM) | `/api/v1/integrations/sboms` | `X-CI-INGESTION-KEY` |
@@ -620,11 +613,11 @@ The build runs TypeScript type-checking followed by Vite production bundling.
    verification evidence reported by CI. It does not independently
    execute Cosign cryptographic verification.
 
-2. **CI integration coverage** — GitHub Actions backend CI, container
-   publishing, keyless Cosign signing, and signature verification
-   have been validated. Full automated ingestion of all pipeline
-   evidence types into the deployed platform remains a separate
-   integration task.
+2. **CI integration scope** — The validated GitHub Actions workflow
+   submits pipeline metadata, Trivy scan evidence, a Syft SBOM, and
+   Cosign verification evidence, then finalizes the pipeline run
+   and evaluates the release gate. Other CI providers and scanner
+   combinations require their own integration configuration.
 
 3. **Deployment automation** — The application is deployed on AWS EKS.
    The current deployment process uses an immutable GHCR image digest.
@@ -728,7 +721,7 @@ SupplyChain-Sentinel/
 SupplyChain Sentinel demonstrates practical DevSecOps engineering
 across application development, security integration, and cloud deployment.
 
-- **Backend engineering** — Java 21, Spring Boot 4.2.0, Spring Security,
+- **Backend engineering** — Java 21, Spring Boot 4.2.1, Spring Security,
   JWT authentication, JPA, Flyway, and modular-monolith architecture.
 - **Security engineering** — RBAC, separation of duties, API key
   authentication, audit logging, and release-risk evaluation.
