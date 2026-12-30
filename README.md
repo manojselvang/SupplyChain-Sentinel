@@ -29,6 +29,8 @@ The platform helps engineering and security teams answer a critical question:
 | Infrastructure code | https://github.com/manojselvang/SupplyChain-Sentinel-Terraform |
 
 The application is deployed on AWS. The React frontend is hosted through private Amazon S3 and CloudFront, while the Spring Boot backend runs on Amazon EKS and uses Amazon RDS PostgreSQL.
+
+The deployed API health endpoint was verified through CloudFront and returned `status: UP`. The EKS backend Deployment also reported a successful rollout, and both cluster worker nodes were confirmed `Ready` during final validation.
 ---
 
 **Why it exists:** Modern engineering teams run Trivy, Gitleaks, SonarQube, Syft, and Cosign in parallel, but the results land in separate dashboards. SupplyChain Sentinel ingests all that evidence, correlates it with a specific pipeline run and artifact digest, and answers a clear question: should this release proceed?
@@ -52,7 +54,7 @@ Organizations integrate multiple security scanners into CI/CD pipelines, but the
 | Capability | What it does |
 |---|---|
 | Application Inventory | Register applications with criticality, ownership, hosting environment |
-| Pipeline Tracking | Ingest build metadata from Jenkins and GitHub Actions |
+| Pipeline Tracking | Ingest build metadata through the integration API; GitHub Actions is the validated end-to-end workflow |
 | Security Findings | Normalize Trivy and SARIF results, deduplicate across scans |
 | SBOM Management | Store Syft-generated CycloneDX 1.7 documents and component inventory |
 | Artifact Integrity | Record CI-reported Cosign verification results with digest association |
@@ -234,9 +236,9 @@ flowchart TD
 | Spring Security | Managed by Spring Boot | Authentication, RBAC, stateless JWT |
 | Spring Data JPA | Managed by Spring Boot | ORM and repository layer |
 | Hibernate | Managed by Spring Boot | JPA implementation |
-| JJWT | Verify in pom.xml | JWT access and refresh token management |
-| Flyway | Verify in pom.xml | Append-only schema migrations |
-| springdoc-openapi | Verify in pom.xml | Swagger UI and OpenAPI specification |
+| JJWT | Maven-managed dependency | JWT access and refresh token management |
+| Flyway | Maven-managed dependency | Append-only schema migrations |
+| springdoc-openapi | Maven-managed dependency | Swagger UI and OpenAPI specification |
 
 ### Database
 | Technology | Purpose |
@@ -276,13 +278,13 @@ flowchart TD
 | Phase | Description | Status |
 |---|---|---|
 | 1 | Project Foundation — Spring Boot + React + PostgreSQL + Docker Compose | ✅ Complete |
-| 2 | Authentication, JWT and RBAC — four roles, refresh-token rotation, BCrypt | ✅ Complete |
+| 2 | Authentication, JWT and RBAC — five roles, refresh-token rotation, BCrypt | ✅ Complete |
 | 3 | Application Inventory — Full CRUD, search, filtering, pagination | ✅ Complete |
 | 4 | Executive Dashboard — Database-derived KPIs and ECharts visualizations | ✅ Complete |
 | 5 | CI/CD Integration — Jenkins + GitHub Actions pipeline ingestion | ✅ Complete |
 | 6 | Security Findings — Trivy/SARIF ingestion, deduplication, scan traceability | ✅ Complete |
-| 7 | SBOM and Artifact Integrity — Syft/CycloneDX SBOM, Cosign evidence | ✅ Implemented |
-| 8 | Release Assurance — Risk scoring, release gates, approvals, audit trail, and global Audit Logs | ✅ Implemented |
+| 7 | SBOM and Artifact Integrity — Syft/CycloneDX SBOM, Cosign evidence | ✅ Complete |
+| 8 | Release Assurance — Risk scoring, release gates, approvals, audit trail, and global Audit Logs | ✅ Complete |
 
 ---
 
@@ -290,6 +292,8 @@ flowchart TD
 
 The screenshots below show CI validation, vulnerability-gate enforcement,
 release-risk evaluation, and an approved release decision.
+
+These are selected project evidence snapshots. The CI workflow run and live deployment checks provide additional operational evidence; a screenshot alone should not be treated as proof of backend authorization or cryptographic verification.
 
 ![GitHub Pull Request CI validation](Project%20Screenshots/GitHub%20Pull%20Request%20sample%20for%20test%20running.png)
 
@@ -468,9 +472,31 @@ A typical end-to-end workflow:
 
 ## RBAC
 
-The application defines four roles: `REQUESTOR`, `ASSESSOR`, `APPROVER`, and `ADMIN`. Authorization is enforced by the Spring Security backend, not only by frontend visibility.
+SupplyChain Sentinel defines five application roles:
 
-The release workflow enforces separation of duties: a requester cannot approve their own assessment. Global audit-log access is restricted to the `ADMIN` role. Exact endpoint permissions are defined by the backend security configuration and service-layer checks.
+- `ADMIN`
+- `SECURITY_ENGINEER`
+- `DEVELOPER`
+- `RELEASE_MANAGER`
+- `AUDITOR`
+
+Authentication is stateless and JWT-based. Spring Security maps database roles to `ROLE_` authorities, and method-level authorization is enforced with `@PreAuthorize`. All endpoints require authentication by default unless explicitly permitted in the HTTP security configuration.
+
+### Verified endpoint permissions
+
+| Operation | Authorized roles |
+|---|---|
+| Create applications | `ADMIN`, `SECURITY_ENGINEER` |
+| Update applications | `ADMIN`, `SECURITY_ENGINEER` |
+| Delete applications | `ADMIN` |
+| Update finding triage status | `ADMIN`, `SECURITY_ENGINEER` |
+| Approve or reject release assessments | `ADMIN`, `RELEASE_MANAGER` |
+| User management | `ADMIN` |
+| View global audit logs | `ADMIN` |
+
+The frontend also hides role-restricted navigation and actions, but the backend remains the enforcement boundary. The table above lists permissions verified in backend controller annotations; it is not intended to imply that unlisted operations are unrestricted.
+
+The release workflow supports separation of duties so that a requester cannot approve their own assessment.
 
 ---
 
