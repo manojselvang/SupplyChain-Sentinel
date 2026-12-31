@@ -290,18 +290,58 @@ flowchart TD
 
 ## Screenshots
 
-The screenshots below show CI validation, vulnerability-gate enforcement,
-release-risk evaluation, and an approved release decision.
+The following screenshots demonstrate the platform's application workflows,
+CI/CD security controls, release governance, and AWS deployment.
 
-These are selected project evidence snapshots. The CI workflow run and live deployment checks provide additional operational evidence; a screenshot alone should not be treated as proof of backend authorization or cryptographic verification.
+### CI/CD and Software Supply Chain Security
 
-![GitHub Pull Request CI validation](Project%20Screenshots/GitHub%20Pull%20Request%20sample%20for%20test%20running.png)
+**Successful GitHub Actions pipeline**
 
-![Trivy vulnerability gate](Project%20Screenshots/Backend%20CI%20build%20stopped%20-%20Critical%20vulnerability%20found%20by%20trivy.png)
+![GitHub Actions successful CI pipeline](Project%20Screenshots/01-github-actions-success.png)
 
-![Release risk assessment](Project%20Screenshots/Risk%20Score%20based%20release%20approval%20process.png)
+**GitHub Pull Request validation**
 
-![Approved release decision](Project%20Screenshots/Approved%20Application%20release%20-%20Ready%20for%20Deployment%20.png)
+![GitHub Pull Request checks](Project%20Screenshots/02-github-pull-request-checks.png)
+
+**Trivy vulnerability gate blocking a critical vulnerability**
+
+![Trivy security gate](Project%20Screenshots/03-trivy-security-gate.png)
+
+**Syft SBOM generation and ingestion — 5,109 components**
+
+![Syft SBOM ingestion](Project%20Screenshots/04-syft-sbom-ingestion.png)
+
+**Cosign keyless image signing and verification**
+
+![Cosign keyless verification](Project%20Screenshots/05-cosign-keyless-verification.png)
+
+### Release Governance and Auditability
+
+**Release risk assessment and pending approval**
+
+![Release pending approval](Project%20Screenshots/06-release-pending-approval.png)
+
+**Release gate passing after security evidence evaluation**
+
+![Release gate pass](Project%20Screenshots/07-release-gate-pass.png)
+
+**Global audit history showing CI gate evaluations and release approvals**
+
+![Audit logs](Project%20Screenshots/08-audit-logs.png)
+
+### AWS Deployment
+
+**Amazon EKS worker nodes and backend pod health**
+
+![EKS deployment healthy](Project%20Screenshots/09-eks-deployment-healthy.png)
+
+**Live API health check through Amazon CloudFront**
+
+![CloudFront API health](Project%20Screenshots/10-cloudfront-api-health.png)
+
+These screenshots are illustrative evidence snapshots. Pipeline logs,
+test results, cryptographic verification output, and live endpoint checks
+provide the underlying operational evidence.
 
 ---
 
