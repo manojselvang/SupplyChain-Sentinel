@@ -12,13 +12,13 @@
 
 ---
 
-SupplyChain Sentinel is a **software supply-chain security and release assurance platform** that centralizes security evidence across the CI/CD lifecycle.
+SupplyChain Sentinel is a software supply-chain security and release assurance platform that I built to bring several parts of the CI/CD security process into one place.
 
-It brings together application inventory, pipeline execution metadata, vulnerability findings, Software Bills of Materials (SBOMs), artifact-signature verification evidence, and release-risk assessments.
+A pipeline can produce vulnerability reports, an SBOM and an artifact signature, but those results are much more useful when they can be tied back to the same application, pipeline run and artifact. This project brings that evidence together and uses it to support a release decision.
 
-The platform helps engineering and security teams answer a critical question:
+The question behind the project is straightforward:
 
-**Does this software release have sufficient security evidence to proceed?**
+**Do we have the evidence we need to let this release proceed?**
 
 ## Live Deployment
 
@@ -28,12 +28,14 @@ The platform helps engineering and security teams answer a critical question:
 | Source code | https://github.com/manojselvang/SupplyChain-Sentinel |
 | Infrastructure code | https://github.com/manojselvang/SupplyChain-Sentinel-Terraform |
 
-The application is deployed on AWS. The React frontend is hosted through private Amazon S3 and CloudFront, while the Spring Boot backend runs on Amazon EKS and uses Amazon RDS PostgreSQL.
+The application is deployed on AWS. The React frontend is served from a private Amazon S3 bucket through CloudFront. The Spring Boot backend runs on Amazon EKS and uses Amazon RDS PostgreSQL.
 
-The deployed API health endpoint was verified through CloudFront and returned `status: UP`. The EKS backend Deployment also reported a successful rollout, and both cluster worker nodes were confirmed `Ready` during final validation.
+I also validated the deployed application rather than stopping at a successful build. The API health endpoint returned `status: UP` through CloudFront, the backend Deployment completed its rollout, and both EKS worker nodes were reporting `Ready` during the final checks.
 ---
 
-**Why it exists:** Modern engineering teams run Trivy, Gitleaks, SonarQube, Syft, and Cosign in parallel, but the results land in separate dashboards. SupplyChain Sentinel ingests all that evidence, correlates it with a specific pipeline run and artifact digest, and answers a clear question: should this release proceed?
+I started this project because security checks often run at different points in a delivery pipeline, and their results are not always connected. A Trivy report, an SBOM and a successful signature verification can each be useful on their own. The harder part is establishing that they all belong to the same application build and artifact.
+
+SupplyChain Sentinel is my attempt to close that gap by collecting the evidence, associating it with a pipeline run and immutable artifact digest, and making the release decision traceable.
 
 ---
 
@@ -210,6 +212,9 @@ flowchart TD
           v
    Cosign keyless signing
    and signature verification
+```
+
+The CI workflow and the runtime deployment are related, but they are not the same process. GitHub Actions builds, tests, scans, publishes and signs the backend image, then submits the resulting evidence to the platform. The currently deployed EKS workload is updated separately using an immutable image digest.
 
 ---
 
@@ -285,6 +290,36 @@ flowchart TD
 | 6 | Security Findings — Trivy/SARIF ingestion, deduplication, scan traceability | ✅ Complete |
 | 7 | SBOM and Artifact Integrity — Syft/CycloneDX SBOM, Cosign evidence | ✅ Complete |
 | 8 | Release Assurance — Risk scoring, release gates, approvals, audit trail, and global Audit Logs | ✅ Complete |
+
+---
+
+## The Engineering Work Behind the Project
+
+This project grew in stages. I did not start with a finished platform and connect a few tools to it. I built the application foundation first, then added the security and release-governance pieces and worked through the integration issues between them.
+
+The work covered several areas:
+
+- **Application design and development:** built the React frontend and Spring Boot backend, defined the application modules and data model, and connected the UI to the backend APIs.
+- **Authentication and access control:** implemented JWT-based authentication, refresh-token handling, five application roles and backend method-level authorization.
+- **Security evidence ingestion:** added integration endpoints for pipeline metadata, Trivy findings, SARIF reports, SBOM documents and artifact-verification results.
+- **Data integrity and traceability:** worked through idempotent ingestion, finding fingerprints, scan-to-finding relationships, artifact digests and versioned database migrations.
+- **Release governance:** implemented a deterministic risk policy, hard-block conditions, approval workflow, separation of duties and audit events.
+- **Cloud deployment:** provisioned the AWS environment with Terraform and deployed the frontend and backend using S3, CloudFront, EKS, RDS and runtime secret injection.
+- **CI/CD integration:** built and validated a GitHub Actions workflow that tests, scans, packages, publishes and signs the backend image, submits evidence and evaluates the release gate.
+
+A fair amount of the work was in the details between those components: getting the data model to support traceability, making repeated CI submissions safe, aligning the pipeline's artifact digest with the evidence stored by the application, and troubleshooting deployment and configuration issues. Those integration points are a large part of what this project was intended to demonstrate.
+
+### Implementation decisions and trade-offs
+
+A few decisions were deliberate:
+
+- **A modular monolith instead of microservices:** the application has distinct functional areas, but keeping them in one Spring Boot deployment made the project easier to build, test and operate without introducing service-to-service complexity that the use case did not require.
+- **Deterministic release scoring:** the release decision uses an explicit, versioned policy. I chose predictable rules that can be explained and audited rather than introducing an AI-generated risk score.
+- **Evidence tied to immutable digests:** the pipeline run and artifact digest are used to associate scan, SBOM and signature-verification evidence. This avoids treating evidence from a different build as proof for the artifact being assessed.
+- **CI performs cryptographic verification:** Cosign verification happens in the pipeline. The application records the reported result and its associated artifact evidence; it does not claim to independently verify the signature.
+- **A separate deployment step:** the CI workflow publishes and signs the image and evaluates release evidence. Deployment to EKS is a separate operational step, rather than an automatic GitOps rollout.
+
+The result is not a claim that every possible enterprise control has been implemented. It is a working project with a deliberately defined scope, tested application behaviour, a validated security pipeline and a live AWS deployment.
 
 ---
 
@@ -493,7 +528,7 @@ The admin provisioning runner is skipped in the `test` Spring profile to allow t
 
 ## Application Usage Workflow
 
-A typical end-to-end workflow:
+This is the intended workflow from application registration through release review:
 
 1. **Log in** using the provisioned admin account at http://localhost:3000.
 2. **Register an application** — Applications → Register Application. Set criticality, owners, hosting environment.
@@ -614,6 +649,8 @@ The test suite runs against a dedicated PostgreSQL database (`supplychain_sentin
 
 The latest verified backend test run completed with **305 tests passed, 0 failures, 0 errors, and 0 skipped**. Coverage includes authentication, RBAC, application inventory, pipeline ingestion, security findings, SBOM management, artifact verification, release assurance, and audit-log access.
 
+The GitHub Actions workflow was also run successfully end to end. The validated run completed backend tests, Trivy filesystem and image scans, GHCR image publishing, Syft SBOM generation and submission, Cosign keyless signing and verification, evidence submission, pipeline finalization and release-gate evaluation. A separate run in which Trivy detected a critical vulnerability was blocked before the publishing stage. This is useful evidence that the security gate can stop a build, not just report findings.
+
 
 ### Frontend
 
@@ -673,7 +710,9 @@ The build runs TypeScript type-checking followed by Vite production bundling.
 
 ---
 
-## Known Limitations
+## Scope and Known Limitations
+
+The project is functional and deployed, but it is important to be clear about what it does and does not do. The following are current boundaries, not capabilities that should be assumed to exist.
 
 1. **Artifact verification trust boundary** — The backend stores
    verification evidence reported by CI. It does not independently
@@ -692,6 +731,29 @@ The build runs TypeScript type-checking followed by Vite production bundling.
 4. **Frontend bundle size** — Charting dependencies contribute to
    the production bundle. Code splitting remains a possible
    optimization.
+
+---
+
+## Reproducing the Validation
+
+The commands below cover the main local checks. The integration workflow also depends on the configured PostgreSQL test database and the required CI secrets.
+
+```bash
+# Backend tests
+cd backend
+./mvnw clean test
+
+# Frontend production build (from the repository root)
+cd ../frontend
+npm ci
+npm run build
+
+# Validate the local Compose configuration (from the repository root)
+cd ..
+docker compose config -q
+```
+
+For the deployed CI workflow, see [the GitHub Actions integration guide](docs/integrations/github-actions.md). Do not commit `.env` files, database credentials, JWT secrets, CI ingestion keys or other runtime secrets. Configure those through the appropriate local environment or CI secret store.
 
 ---
 
@@ -784,8 +846,7 @@ SupplyChain-Sentinel/
 
 ## What This Project Demonstrates
 
-SupplyChain Sentinel demonstrates practical DevSecOps engineering
-across application development, security integration, and cloud deployment.
+I built SupplyChain Sentinel to put several DevSecOps practices into one working project. The implementation involved more than writing the application: it also required integrating security tools, designing how their evidence is stored, provisioning the infrastructure, deploying the services and checking that the pieces work together.
 
 - **Backend engineering** — Java 21, Spring Boot 4.2.1, Spring Security,
   JWT authentication, JPA, Flyway, and modular-monolith architecture.
@@ -804,4 +865,4 @@ across application development, security integration, and cloud deployment.
 
 ---
 
-*Built as a complete DevSecOps platform demonstrating real-world software supply-chain security engineering.*
+*Built hands-on as an end-to-end DevSecOps project, from the application and security integrations through infrastructure provisioning, CI/CD and AWS deployment.*
